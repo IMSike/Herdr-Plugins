@@ -217,7 +217,7 @@ fn btop_among(windows: bool, found: impl Fn(&str) -> bool) -> &'static str {
 /// Parses a `menu.toml` and checks its entries. A file without entries
 /// keeps the built-in ones.
 pub fn parse(text: &str) -> Result<Menu, String> {
-    let file: File = toml::from_str(text).map_err(|e| e.message().to_string())?;
+    let file: File = toml::from_str(text).map_err(|e| herdr_api::toml_error(&e))?;
     for (i, entry) in file.entries.iter().enumerate() {
         match (entry.command.is_empty(), entry.action.is_some()) {
             (true, false) => return Err(format!("entrée « {} » : commande vide", entry.label)),

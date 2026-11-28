@@ -127,7 +127,7 @@ impl Settings {
     /// A wrong type of `open_types` is left out, the others kept: one typo
     /// does not set the whole file aside.
     fn parse(text: &str) -> Result<Loaded, String> {
-        let mut settings: Self = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let mut settings: Self = toml::from_str(text).map_err(|e| crate::toml_error(&e))?;
         let mut skipped = Vec::new();
         let mut kept: Vec<String> = Vec::new();
         for written in &settings.open_types {

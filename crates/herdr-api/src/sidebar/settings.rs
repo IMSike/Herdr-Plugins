@@ -131,7 +131,7 @@ impl Settings {
     }
 
     fn parse(text: &str) -> Result<Self, String> {
-        let settings: Self = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let settings: Self = toml::from_str(text).map_err(|e| crate::toml_error(&e))?;
         if settings.ttl_seconds == 0 {
             return Err("ttl_seconds doit valoir au moins 1".into());
         }
@@ -223,7 +223,8 @@ cpu_levels = [5, 20.5, 60]
         assert_eq!(Settings::load(Some(&*dir)), Ok(Settings::default()));
         std::fs::write(dir.join(SETTINGS_FILE), "unknown = 1\n").unwrap();
         let error = Settings::load(Some(&*dir)).unwrap_err();
-        assert!(error.starts_with("sidebar.toml ignoré"), "{error}");
+        // Only the unknown name, not every setting after it.
+        assert_eq!(error, "sidebar.toml ignoré : unknown field `unknown`");
     }
 
     /// Uncommented, the template gives the defaults, and it has a line for

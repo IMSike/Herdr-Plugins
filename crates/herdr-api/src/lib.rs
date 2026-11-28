@@ -243,6 +243,15 @@ pub fn name_of<T: Serialize>(value: &T) -> String {
     }
 }
 
+/// Why a settings file is not valid TOML for its plugin, short enough for
+/// one line of a screen: without the names serde lists after an unknown
+/// one, every setting of the file.
+pub fn toml_error(error: &toml::de::Error) -> String {
+    let message = error.message();
+    let end = message.find(", expected one of").unwrap_or(message.len());
+    message[..end].to_string()
+}
+
 /// The settings of the file `path`, named `name` in messages, as `parse`
 /// reads them; the defaults when it does not exist. `Err` says why the file
 /// is ignored.
