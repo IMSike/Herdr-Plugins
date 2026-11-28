@@ -332,8 +332,8 @@ mod windows {
         /// already. `None` for a job of that name the shell is not in: the
         /// names can be guessed, and another program that made it first
         /// would hold what the pane runs, to end it or limit it. A run
-        /// stopped between making a job and putting the shell in it leaves
-        /// such a job too, which is not used either.
+        /// that stopped or failed between making a job and putting the
+        /// shell in it leaves such a job too, which is not used either.
         fn of_pane(name: &str, shell: &Owned) -> Result<Option<Self>, String> {
             let wide = wide(name);
             // SAFETY: no pointer; then default security, a NUL-terminated
@@ -531,16 +531,17 @@ mod windows {
         /// the pane's.
         fn join(shell: &Shell, process: Owned, full: bool) -> Result<Option<Self>, String> {
             // Held before the shell joins: a job it is in but that nobody
-            // holds could not be found by name again. Set before too, and
-            // at each run: the setting may have changed, and a run may have
-            // stopped between making a job and setting it.
+            // holds could not be found by name again.
             let Some(outer) = Job::of_pane(&outer_name(shell), &process)? else {
                 return Ok(None);
             };
             let inner = Job::of_pane(&inner_name(shell), &process)?;
-            // Without an inner job to leave, no process could start one
-            // outside its job if the outer one kept them.
-            outer.let_leave(!full || inner.is_none())?;
+            // Set before the shell joins too, and at each run: the setting
+            // may have changed. Without the shell in an inner job to leave,
+            // no process could start one outside its job if the outer one
+            // kept them.
+            let nested = inner.as_ref().is_some_and(|job| job.holds(&process));
+            outer.let_leave(!(full && nested))?;
             if let Some(inner) = &inner {
                 inner.let_leave(true)?;
             }
@@ -554,6 +555,10 @@ mod windows {
                     job.assign(&process)
                         .map_err(|e| format!("shell {} hors du job : erreur {e}", shell.pid))?;
                 }
+            }
+            // Only now that the shell is in the inner job it just joined.
+            if full && !nested && inner.is_some() {
+                outer.let_leave(false)?;
             }
             Ok(Some(Self {
                 shell: process,

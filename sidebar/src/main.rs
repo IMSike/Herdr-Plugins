@@ -443,7 +443,7 @@ fn enroll() -> Result<(), String> {
         pid,
         start_time,
     };
-    // Its failures are logged; the next `tick` tries again.
+    // Its failures are logged; `tick` asks the same again.
     jobs::reading(&shell, jobs, true);
     Ok(())
 }
