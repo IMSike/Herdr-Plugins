@@ -11,7 +11,11 @@
 //! - `event` (agent, workspace, tab and pane hooks) places the agents in the tree
 //!   right away; their figures wait for the next `tick`.
 //! - `show` prints the tokens without reporting them.
+//! - `enroll` (`pane.created` hook) gives the new pane its Windows job
+//!   objects, which keep the processes whose parent ended in its figures
+//!   (see `jobs`).
 
+mod jobs;
 mod machine;
 mod seq;
 mod snapshot;
@@ -31,8 +35,9 @@ use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use herdr_api::sidebar::{Settings, Totals};
 use herdr_api::{Lock, request, request_field, unix_millis};
+use jobs::PaneJobs;
 use snapshot::{Pane, Snapshot};
-use usage::{Proc, Sample, Shell, Table, Usage, cpu_share};
+use usage::{JobsPart, Proc, Sample, Shell, Table, Usage, cpu_share};
 
 const SOURCE: &str = herdr_api::sidebar::ID;
 const SAMPLE_FILE: &str = "sample.json";
@@ -57,7 +62,8 @@ fn main() -> ExitCode {
         Some("tick") => tick(Mode::Tick),
         Some("event") => tick(Mode::Event),
         Some("show") => tick(Mode::Show),
-        _ => Err("usage : herdr-sidebar install|tick|event|show".into()),
+        Some("enroll") => enroll(),
+        _ => Err("usage : herdr-sidebar install|tick|event|show|enroll".into()),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -173,10 +179,7 @@ fn tick(mode: Mode) -> Result<(), String> {
     // The sample and the totals describe one Herdr session.
     let session_dir = herdr_api::session_in(&state_dir).map_err(|e| e.to_string())?;
     let sample_path = session_dir.join(SAMPLE_FILE);
-    let settings = Settings::load(config_dir(&state_dir).as_deref()).unwrap_or_else(|e| {
-        eprintln!("herdr-sidebar : {e}");
-        Settings::default()
-    });
+    let settings = load_settings(&state_dir);
     let numbers = settings.numbers();
     let ttl_ms = settings.ttl_seconds.saturating_mul(1000);
     // The processes first, the slow part: the session read after them, and
@@ -255,10 +258,39 @@ fn tick(mode: Mode) -> Result<(), String> {
     let cpu = |u: &Usage| all_cores_ms.map(|ms| cpu_share(u.cpu_ms, ms));
 
     let mut shells: HashMap<String, Shell> = HashMap::new();
+    // What the panes' jobs counted, for the next run; all their figures,
+    // for Herdr's total.
+    let mut job_counts: HashMap<String, u64> = HashMap::new();
+    let mut all_jobs = JobsPart::default();
     let measures = Measures::of(&snapshot.panes, |pane| {
         let known = known_shells.get(&pane.pane_id);
-        let shell = shell_of(pane, known, &table, !late())?;
-        let usage = table.tree(shell.pid);
+        let on_time = !late();
+        let shell = shell_of(pane, known, &table, on_time)?;
+        let tree = table.tree_pids(shell.pid);
+        // A pane keeps its jobs once given, `jobs = false` or not: each
+        // `tick` still puts back in the inner job the processes that left
+        // it. `show` changes nothing: it reads the jobs a `tick` gave.
+        let jobs = match mode {
+            Mode::Tick if settings.jobs && on_time => PaneJobs::open_or_create(&shell),
+            Mode::Tick => PaneJobs::open(&shell),
+            Mode::Show if settings.jobs => PaneJobs::open(&shell),
+            _ => None,
+        };
+        let reading = jobs.as_ref().and_then(PaneJobs::read);
+        if let (Some(jobs), Some(reading)) = (&jobs, &reading)
+            && mode == Mode::Tick
+            && on_time
+        {
+            jobs.renest(reading);
+        }
+        // With `jobs = false`, a pane's figures are its tree's alone.
+        let reading = reading.filter(|_| settings.jobs);
+        let part = table.jobs_part(reading.as_slice());
+        let usage = table.usage_of(&tree, shell.pid, &part);
+        if let Some(reading) = reading {
+            job_counts.insert(reading.name, reading.cpu_ms);
+        }
+        all_jobs.extend(part);
         shells.insert(pane.pane_id.clone(), shell);
         Some(usage)
     });
@@ -276,10 +308,13 @@ fn tick(mode: Mode) -> Result<(), String> {
         send(&block.pane_id, tokens);
     }
 
-    // Herdr's whole process tree; the panes' alone while no shell is known.
+    // Herdr's whole process tree, with the processes of the panes' jobs
+    // whose parent ended; the panes' alone while no shell is known.
     let total = table
         .server(shells.values().map(|s| s.pid))
-        .map_or(measures.total, |server| table.tree(server));
+        .map_or(measures.total, |server| {
+            table.usage_of(&table.tree_pids(server), server, &all_jobs)
+        });
     let total_cpu = cpu(&total);
     let machine_cpu = previous
         .as_ref()
@@ -300,6 +335,7 @@ fn tick(mode: Mode) -> Result<(), String> {
     if mode == Mode::Tick {
         let mut sample = system.sample(now);
         sample.shells = shells;
+        sample.jobs = job_counts;
         if let Err(e) = herdr_api::write_json(&sample_path, &sample) {
             eprintln!("herdr-sidebar : échantillon non enregistré : {e}");
         }
@@ -357,6 +393,15 @@ impl<'a> Measures<'a> {
     }
 }
 
+/// The plugin's settings; their defaults when they cannot be read, which
+/// is logged.
+fn load_settings(state_dir: &Path) -> Settings {
+    Settings::load(config_dir(state_dir).as_deref()).unwrap_or_else(|e| {
+        eprintln!("herdr-sidebar : {e}");
+        Settings::default()
+    })
+}
+
 /// The pane's shell: the one the last run found, while its terminal and its
 /// process are the same; otherwise Herdr is asked, when `may_ask`.
 fn shell_of(pane: &Pane, known: Option<&Shell>, table: &Table, may_ask: bool) -> Option<Shell> {
@@ -380,6 +425,42 @@ fn shell_of(pane: &Pane, known: Option<&Shell>, table: &Table, may_ask: bool) ->
         pid,
         start_time: table.start_time(pid)?,
     })
+}
+
+/// Run by `pane.created`: gives the new pane its jobs at once, so that
+/// what its shell starts next is in them. Neither reports nor saves
+/// anything: the next `tick` measures.
+fn enroll() -> Result<(), String> {
+    // Job objects are Windows' own: elsewhere, nothing to do.
+    if !cfg!(windows) {
+        return Ok(());
+    }
+    herdr_api::set_deadline(Instant::now() + RUN_DEADLINE);
+    let state_dir = herdr_api::state_dir()?;
+    if !load_settings(&state_dir).jobs {
+        return Ok(());
+    }
+    // Without its pane or its shell yet, the next `tick` gives the jobs.
+    let Some(pane) = herdr_api::event_pane::<Pane>() else {
+        return Ok(());
+    };
+    let Some(pid) = herdr_api::process_info(&pane.pane_id)
+        .ok()
+        .and_then(|info| info.shell_pid)
+    else {
+        return Ok(());
+    };
+    let Some(start_time) = jobs::start_time(pid) else {
+        return Ok(());
+    };
+    let shell = Shell {
+        terminal_id: pane.terminal_id,
+        pid,
+        start_time,
+    };
+    // Its failures are logged; the next `tick` tries again.
+    let _ = PaneJobs::open_or_create(&shell);
+    Ok(())
 }
 
 /// A failed report only loses one refresh: it is logged, never fatal.

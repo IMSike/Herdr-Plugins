@@ -1,0 +1,39 @@
+# ADR 0014 — Des job objects Windows par pane
+
+- **Statut** : acceptée
+- **Date** : 2026-11-28
+
+## Contexte
+
+La sidebar mesure un pane en parcourant l'arbre des processus de son shell, du parent à l'enfant. Sous Windows, un processus dont le parent se termine n'est rattaché à rien : son identifiant de parent désigne un processus qui ne tourne plus, et le parcours ne l'atteint plus (Linux le rattache à `init`, avec le même effet). Les agents en lancent sans arrêt : Claude Code exécute chaque commande par un `bash -c` qui se termine aussitôt, si bien qu'une commande laissée en arrière-plan (`cmd &`, un serveur de dev, un watcher, `tail -f`), et l'hôte de console qu'elle garde, sortent du pane, de son workspace et du total de Herdr. Un processus qui démarre et se termine entre deux passages (5 secondes) ne compte par ailleurs aucun CPU : les builds et les tests, faits de nombreux processus brefs, étaient sous-estimés.
+
+Herdr ne met les panes dans aucun job. Options étudiées :
+
+| Option | Pour | Contre |
+|---|---|---|
+| a. Retenir dans `sample.json` le pane de chaque processus | Aucun changement du système | Rate un parent qui démarre et se termine entre deux passages : le `bash -c` de Claude Code, le cas principal ; rien pour le CPU des processus brefs |
+| b. Demander à Herdr un job (Windows) ou un cgroup (Linux) par pane | Juste pour tous les plugins | Attend Herdr |
+| c. Le plugin met chaque pane dans un job object | Les orphelins restent dans le job (le système les y garde) ; le job compte le CPU des processus terminés ; un appel système pour le lire | Modifie des processus en cours : entrer dans un job est définitif ; Windows seulement |
+| d. Surveiller les créations de processus (ETW, WMI) | Voit chaque processus | Un processus permanent, qu'un plugin ne doit pas avoir ; droits d'administrateur pour les événements du noyau |
+
+## Décision
+
+Option c, sous Windows, désactivée par défaut (`jobs = true` dans `sidebar.toml`, que les réglages du menu changent) : pendant les premières secondes d'une commande, un programme qui exige de quitter son job échoue à lancer un processus (voir les deux jobs), avec une erreur qui n'en dit pas la raison. C'est rare, et aucun outil mesuré ne le rencontre, mais ce serait un échec causé par le plugin dans le programme d'un autre : l'aide du réglage, dans le menu, en avertit.
+
+- **Deux jobs par pane** : un externe, qu'aucun processus ne peut quitter, et un interne, imbriqué dedans, qui le permet (`JOB_OBJECT_LIMIT_BREAKAWAY_OK`). Le shell est mis dans les deux. Claude Code lance ses commandes hors de son job (`CREATE_BREAKAWAY_FROM_JOB`) : avec un seul job qui le permet, elles le quittaient et n'étaient pas comptées ; avec un seul job qui l'interdit, leur lancement échouerait. Avec deux, un tel processus quitte le job interne et reste dans l'externe : il démarre, et il est compté. Chaque passage le remet dans le job interne : dans l'externe seul, un processus qu'il lancerait à son tour hors de son job échouerait à démarrer. D'ici là (le passage suivant, environ 5 secondes), un programme qui l'exige échoue ; Claude Code lancé par Claude Code, sans passage entre les deux, fonctionne. Mesuré dans une session Herdr jetable, avec un vrai Claude Code.
+- **Aucune limite** : ni quota de CPU ou de mémoire, ni `KILL_ON_JOB_CLOSE`. Fermer un pane fait ce qu'il faisait ; ses orphelins continuent de tourner, comme avant.
+- **Quand** : à `pane.created` (`herdr-sidebar enroll`), pour que le shell soit dans ses jobs au plus tôt, et à chaque passage (`tick`) qui n'a pas dépassé ses 4 secondes, pour un pane encore sans jobs. `enroll` ne fait que donner les jobs, et `show` ne change rien : seul `tick` enregistre ce que les jobs ont compté.
+- **Seul le shell y est mis** : ce qu'il lance ensuite les rejoint par héritage. Les processus qui tournent déjà dans l'arbre du pane restent dehors, comptés par l'arbre comme avant : l'un d'eux peut garder un job à lui pour ses enfants (`claude.exe` le fait, comme tout Node), et, mis dans les jobs du pane, il ne pourrait plus mettre ses nouveaux enfants dans le sien (mesuré avec Node). Un processus n'est remis dans le job interne que s'il est toujours dans l'externe une fois ouvert. Aucun processus n'est mis dans un job avant le shell : vide, un job s'imbrique dans le job du premier processus qu'on y met, dont les limites s'appliquent alors à ceux du pane (le job d'un Node met fin à ses processus avec lui).
+- **Panes laissés de côté** : un pane dont le shell est déjà dans un job (Herdr lancé par un programme qui met ses processus dans un job) n'a pas de jobs : imbriqués dans celui-ci, ils changeraient ce qu'il fait des processus du pane (le job externe les empêche de le quitter). Un pane dont le shell est un programme MSYS2 ou Cygwin (Git Bash) non plus, reconnu à son runtime (`msys-2.0.dll`, `cygwin1.dll`) à côté de lui ou dans `..\usr\bin` (le `bin\bash.exe` de Git lance `usr\bin\bash.exe`) : ce runtime lance ses processus hors de son job quand le job le permet (mesuré), si bien que chaque commande tournerait dans le job externe seul, où un programme qui exige de quitter son job échoue, jusqu'au passage suivant.
+- **Garder les jobs** : le nom d'un job disparaît avec son dernier handle, même si des processus y tournent. Le plugin copie le handle de chaque job dans le shell du pane (`DuplicateHandle`, en lecture seule, non hérité) : les jobs, et leurs noms, durent autant que le shell. Les noms suivent le shell : `Local\herdr-sidebar-<pid>-<début>`, `-i` pour le job interne.
+- **Mesure** : les processus d'un pane sont son arbre et les membres de ses jobs, chacun une fois : leur mémoire et leurs shells. Son CPU est ce que ses jobs ont compté depuis le passage précédent (enregistré dans `sample.json`), plus, d'après leurs propres temps CPU comme avant, les processus hors d'un job que le passage précédent a lu. Le total de Herdr ajoute de même les membres des jobs à l'arbre de son serveur.
+- Une troisième exception à « pas d'`unsafe` » ([CONTRIBUTING](../../../CONTRIBUTING.fr.md#conventions-de-code)) : aucune crate sûre ne crée de job nommé, n'imbrique des jobs ni ne copie un handle dans un autre processus.
+
+## Conséquences
+
+- Les chiffres d'un pane comprennent ses orphelins (commandes en arrière-plan, serveurs de dev, leurs hôtes de console) et le CPU des processus terminés entre deux passages.
+- Coût mesuré (272 processus) : lire les compteurs et les membres d'un job, 4 µs ; la lecture de tous les processus par le passage (13 à 16 ms) reste.
+- Les processus en cours restent dans leurs jobs jusqu'à leur fin ; `jobs = false` ne donne plus de job aux nouveaux panes, ceux qui en ont un le gardent jusqu'à leur fermeture, et chaque passage remet toujours dans leur job interne les processus qui l'ont quitté : sans cela, ceux-ci ne pourraient plus lancer de processus hors de leur job jusqu'à leur fin. Un programme peut savoir qu'il tourne dans un job (`IsProcessInJob`) ; depuis Windows 8, les jobs s'imbriquent : un programme peut toujours créer le sien.
+- Un processus qui, dans le job externe seul, met ses enfants dans un job à lui ne peut plus être remis dans l'interne : Node le fait à son premier processus enfant. Il échoue alors s'il exige lui-même de quitter son job, jusqu'à sa fin ; mesuré, Node ne le fait jamais, processus détachés compris, et ses enfants, dans son job, peuvent toujours quitter le leur.
+- Non couverts : les processus lancés en administrateur (le plugin ne peut pas les mettre dans un job), par l'Explorateur ou un service (ils n'héritent pas du job), les processus qui tournaient déjà quand le pane a reçu ses jobs (ceux des panes ouverts quand `jobs = true` est activé), avec ce qu'ils lancent, les panes laissés de côté (voir plus haut), et les orphelins d'un pane fermé, dont les jobs finissent avec son shell.
+- Linux ne change pas : les chiffres d'un pane restent ceux de son arbre.

@@ -4,6 +4,8 @@ use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use crate::jobs::JobReading;
+
 /// A previous sample older than this gives no meaningful CPU average.
 const MAX_SAMPLE_AGE_MS: u64 = 120_000;
 /// Nor does one younger than this: a few milliseconds of CPU time make the
@@ -34,6 +36,10 @@ pub struct Sample {
     /// pane id -> its shell, so that the next run need not ask Herdr again.
     #[serde(default)]
     pub shells: HashMap<String, Shell>,
+    /// job name -> the CPU milliseconds it had counted when the run read
+    /// it (Windows).
+    #[serde(default)]
+    pub jobs: HashMap<String, u64>,
 }
 
 /// The shell process of a pane.
@@ -59,6 +65,15 @@ impl Sample {
         }
     }
 
+    /// The CPU the job `name` counted since this sample, which saw it: `None`
+    /// for a job it did not see, or that counts less than it did then
+    /// (another job of the same name).
+    pub fn job_cpu_since(&self, name: &str, cpu_ms: u64) -> Option<u64> {
+        self.jobs
+            .get(name)
+            .and_then(|&before| cpu_ms.checked_sub(before))
+    }
+
     /// Whether the sample is old enough, and recent enough, for a CPU average.
     pub fn is_usable(&self, now: u64) -> bool {
         now.checked_sub(self.at_ms)
@@ -82,6 +97,26 @@ impl std::ops::AddAssign for Usage {
         self.cpu_ms += other.cpu_ms;
         self.memory += other.memory;
         self.shells += other.shells;
+    }
+}
+
+/// What jobs add to a process tree (see `Table::jobs_part`).
+#[derive(Default)]
+pub struct JobsPart {
+    /// CPU the jobs counted since the previous run, in milliseconds.
+    cpu_ms: u64,
+    /// The processes in the jobs, those whose parent ended included.
+    members: Vec<u32>,
+    /// Those whose CPU `cpu_ms` holds: the members of the jobs the previous
+    /// run read.
+    counted: HashSet<u32>,
+}
+
+impl JobsPart {
+    pub fn extend(&mut self, other: Self) {
+        self.cpu_ms += other.cpu_ms;
+        self.members.extend(other.members);
+        self.counted.extend(other.counted);
     }
 }
 
@@ -150,8 +185,15 @@ impl<'a> Table<'a> {
     }
 
     /// Usage of `root` and all its descendants.
-    pub fn tree(&self, root: u32) -> Usage {
-        let mut usage = Usage::default();
+    #[cfg(test)]
+    fn tree(&self, root: u32) -> Usage {
+        self.usage_of(&self.tree_pids(root), root, &JobsPart::default())
+    }
+
+    /// `root` and all its descendants, as their parents tell: a process
+    /// whose parent ended is no longer one of them.
+    pub fn tree_pids(&self, root: u32) -> Vec<u32> {
+        let mut pids = Vec::new();
         let mut seen = HashSet::new();
         let mut stack = vec![root];
         while let Some(pid) = stack.pop() {
@@ -168,13 +210,52 @@ impl<'a> Table<'a> {
             {
                 continue;
             }
-            usage.cpu_ms += self.cpu_since_previous(proc);
+            pids.push(pid);
+            if let Some(kids) = self.children.get(&pid) {
+                stack.extend(kids);
+            }
+        }
+        pids
+    }
+
+    /// What jobs add to a tree, from what the run read of them: their
+    /// processes, and the CPU they counted since the previous run, for
+    /// those the previous run read too.
+    pub fn jobs_part(&self, readings: &[JobReading]) -> JobsPart {
+        let mut part = JobsPart::default();
+        for reading in readings {
+            part.members.extend(&reading.members);
+            if let Some(cpu) = self.previous.job_cpu_since(&reading.name, reading.cpu_ms) {
+                part.cpu_ms += cpu;
+                part.counted.extend(&reading.members);
+            }
+        }
+        part
+    }
+
+    /// Usage of the processes `pids` and of the jobs' members, each once
+    /// (those that no longer run left out): their memory, their shells but
+    /// `root`, and their CPU, the jobs' count for the processes in a job
+    /// the previous run read.
+    pub fn usage_of(&self, pids: &[u32], root: u32, jobs: &JobsPart) -> Usage {
+        let mut usage = Usage {
+            cpu_ms: jobs.cpu_ms,
+            ..Usage::default()
+        };
+        let mut seen = HashSet::new();
+        for &pid in pids.iter().chain(&jobs.members) {
+            if !seen.insert(pid) {
+                continue;
+            }
+            let Some(proc) = self.by_pid.get(&pid) else {
+                continue;
+            };
+            if !jobs.counted.contains(&pid) {
+                usage.cpu_ms += self.cpu_since_previous(proc);
+            }
             usage.memory += proc.memory;
             if pid != root && self.is_shell(&proc.name) && !self.parent_is_shell(proc) {
                 usage.shells += 1;
-            }
-            if let Some(kids) = self.children.get(&pid) {
-                stack.extend(kids);
             }
         }
         usage
@@ -280,6 +361,63 @@ mod tests {
                 shells: 2
             }
         );
+    }
+
+    #[test]
+    fn a_job_keeps_orphans_and_counts_the_cpu_of_ended_processes() {
+        let procs = vec![
+            proc(1, None, 0, 50, "pwsh.exe"),
+            proc(2, Some(1), 1, 400, "claude.exe"),
+            // Started by a bash that ended: no longer in the tree.
+            proc(3, Some(99), 2, 30, "node.exe"),
+            proc(4, Some(99), 3, 0, "bash.exe"),
+            // In the tree, not in the job: started before the pane had it.
+            proc(5, Some(2), 4, 7, "git.exe"),
+        ];
+        let previous = Sample {
+            at_ms: 0,
+            cpu: HashMap::from([(1, (0, 40)), (2, (1, 300)), (3, (2, 10))]),
+            jobs: HashMap::from([("pane".into(), 1000)]),
+            ..Sample::default()
+        };
+        let shells = shells();
+        let table = Table::new(&procs, &previous, &shells);
+        let tree = table.tree_pids(1);
+        assert_eq!(tree.len(), 3);
+        // The job counted 1500 ms since: its processes', ended ones included.
+        let pane = JobReading {
+            name: "pane".into(),
+            cpu_ms: 2500,
+            members: vec![1, 2, 3, 4],
+        };
+        let usage = table.usage_of(&tree, 1, &table.jobs_part(std::slice::from_ref(&pane)));
+        assert_eq!(
+            usage,
+            Usage {
+                cpu_ms: 1500 + 7,
+                memory: 500,
+                shells: 1
+            }
+        );
+        // A job the previous run did not read: its processes' own CPU.
+        let new = JobReading {
+            name: "new".into(),
+            ..pane
+        };
+        let usage = table.usage_of(&tree, 1, &table.jobs_part(std::slice::from_ref(&new)));
+        // pwsh 10, claude 100, node 20, bash none, git 7.
+        assert_eq!(usage.cpu_ms, 10 + 100 + 20 + 7);
+    }
+
+    #[test]
+    fn a_job_counting_less_than_before_gives_no_cpu() {
+        let previous = Sample {
+            jobs: HashMap::from([("pane".into(), 1000)]),
+            ..Sample::default()
+        };
+        assert_eq!(previous.job_cpu_since("pane", 1200), Some(200));
+        assert_eq!(previous.job_cpu_since("pane", 900), None);
+        assert_eq!(previous.job_cpu_since("other", 900), None);
     }
 
     #[test]

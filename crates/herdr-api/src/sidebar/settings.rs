@@ -46,6 +46,10 @@ pub struct Settings {
     pub machine_cpu_levels: Thresholds,
     /// Thresholds of the machine's memory in use (percent of its memory).
     pub machine_memory_levels: Thresholds,
+    /// Puts each pane in Windows job objects, which keep in its figures
+    /// the processes whose parent ended; off by default, for the rare
+    /// program it could stop from starting a process (ADR 0014).
+    pub jobs: bool,
 }
 
 impl Default for Settings {
@@ -65,6 +69,7 @@ impl Default for Settings {
             memory_levels: MEMORY_LEVELS,
             machine_cpu_levels: MACHINE_CPU_LEVELS,
             machine_memory_levels: MACHINE_MEMORY_LEVELS,
+            jobs: false,
         }
     }
 }
