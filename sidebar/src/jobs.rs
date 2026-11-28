@@ -577,10 +577,16 @@ mod windows {
     /// With `jobs = "off"`, the outer job a pane may have from an earlier
     /// setting lets its processes leave it: what `"full"` kept them from
     /// stops now, not when the pane closes. Most panes have no job, and
-    /// nothing is done. A failure is not logged: the next `tick` tries
-    /// again.
+    /// nothing is done; nothing either to a job the shell is not in,
+    /// which is not the pane's (see `Job::of_pane`). A failure is not
+    /// logged: the next `tick` tries again.
     pub fn release(shell: &Shell) {
-        if let Some(outer) = Job::open(&outer_name(shell), JOB_OBJECT_SET_ATTRIBUTES) {
+        let access = JOB_OBJECT_QUERY | JOB_OBJECT_SET_ATTRIBUTES;
+        // The job first: a pane may have none.
+        let Some(outer) = Job::open(&outer_name(shell), access) else {
+            return;
+        };
+        if open_shell(shell, SHELL_READ).is_some_and(|process| outer.holds(&process)) {
             let _ = outer.let_leave(true);
         }
     }

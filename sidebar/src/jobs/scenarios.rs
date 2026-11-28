@@ -668,6 +668,21 @@ fn jobs_the_shell_is_not_in_are_not_the_pane_s() {
     });
 }
 
+/// `jobs = "off"` changes no such job either: what is in one still ends
+/// with it, as who made it set it.
+#[test]
+fn off_leaves_a_job_the_shell_is_not_in_as_it_is() {
+    let mut pane = Pane::start("not-its-own-off", Jobs::Off, AGENT);
+    pane.signal("go");
+    pane.starts("agent");
+    let other = Job::create(Some(&outer_name(&pane.shell)), sys::LIBUV);
+    other.assign(pane.process("agent").raw()).unwrap();
+    pane.tick();
+    drop(other);
+    pane.ends("agent");
+    assert_eq!(pane.trace, ["agent starts", "agent ends: true"]);
+}
+
 /// An inner job the shell is not in is not the pane's either: with the
 /// outer one alone, which then lets its processes leave whatever the
 /// setting, no start fails.
