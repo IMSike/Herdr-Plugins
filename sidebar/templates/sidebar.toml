@@ -43,10 +43,9 @@
 
 # Windows : met chaque pane dans des jobs, qui gardent dans ses chiffres les processus dont le
 # parent s'est terminé (tâches de fond des agents) et le CPU des processus déjà terminés.
-# Attention : dans les premières secondes d'une commande qu'un agent lance hors de son job
-# (Claude Code le fait ; jusqu'au passage suivant de la sidebar, environ 5 s), un programme
-# qu'elle lance et qui exige de quitter son job pour lancer un processus échoue (« Accès
-# refusé »). Cas rare, qui ne devrait pas se présenter en usage normal. Sans effet sur les
-# processus déjà lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par
-# exemple), ni sur les panes dont le shell est Git Bash (MSYS2).
+# Attention : sous une commande qu'un agent lance hors de son job (Claude Code le fait), un
+# programme qui exige de quitter le sien pour lancer un processus échoue (« Accès refusé »).
+# Cas rare, qui ne devrait pas se présenter en usage normal. Sans effet sur les processus déjà
+# lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par exemple), ni sur les
+# panes dont le shell est Git Bash (MSYS2).
 # jobs = false

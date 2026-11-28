@@ -35,7 +35,6 @@ use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System};
 
 use herdr_api::sidebar::{Settings, Totals};
 use herdr_api::{Lock, request, request_field, unix_millis};
-use jobs::PaneJobs;
 use snapshot::{Pane, Snapshot};
 use usage::{JobsPart, Proc, Sample, Shell, Table, Usage, cpu_share};
 
@@ -267,24 +266,13 @@ fn tick(mode: Mode) -> Result<(), String> {
         let on_time = !late();
         let shell = shell_of(pane, known, &table, on_time)?;
         let tree = table.tree_pids(shell.pid);
-        // A pane keeps its jobs once given, `jobs = false` or not: each
-        // `tick` still puts back in the inner job the processes that left
-        // it. `show` changes nothing: it reads the jobs a `tick` gave.
-        let jobs = match mode {
-            Mode::Tick if settings.jobs && on_time => PaneJobs::open_or_create(&shell),
-            Mode::Tick => PaneJobs::open(&shell),
-            Mode::Show if settings.jobs => PaneJobs::open(&shell),
-            _ => None,
-        };
-        let reading = jobs.as_ref().and_then(PaneJobs::read);
-        if let (Some(jobs), Some(reading)) = (&jobs, &reading)
-            && mode == Mode::Tick
-            && on_time
-        {
-            jobs.renest(reading);
-        }
-        // With `jobs = false`, a pane's figures are its tree's alone.
-        let reading = reading.filter(|_| settings.jobs);
+        // With `jobs = false`, a pane's figures are its tree's alone, and
+        // the jobs it may have are left as they are. Only a `tick` on time
+        // gives a pane its jobs: `show` reads those it has.
+        let reading = settings
+            .jobs
+            .then(|| jobs::reading(&shell, mode == Mode::Tick && on_time))
+            .flatten();
         let part = table.jobs_part(reading.as_slice());
         let usage = table.usage_of(&tree, shell.pid, &part);
         if let Some(reading) = reading {
@@ -459,7 +447,7 @@ fn enroll() -> Result<(), String> {
         start_time,
     };
     // Its failures are logged; the next `tick` tries again.
-    let _ = PaneJobs::open_or_create(&shell);
+    jobs::reading(&shell, true);
     Ok(())
 }
 

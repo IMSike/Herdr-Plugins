@@ -9,9 +9,11 @@
 //! the inner one, nested in it, which the shell and what it starts are in,
 //! lets them. A program that starts a process outside its job (Claude Code
 //! does, for its commands) then leaves the inner job and stays in the outer
-//! one: it starts, and it is counted. Each `tick` puts such a process back
-//! in the inner job: in the outer one only, it could not do the same in
-//! turn.
+//! one: it starts, and it is counted. In the outer job only, that process
+//! cannot do the same in turn.
+//!
+//! The shell is the only process ever put in a job, once: every other one
+//! is where Windows put it when it started.
 //!
 //! The jobs are named after the shell, and their handles copied into the
 //! shell, which keeps them, and their names, as long as it runs: the next
@@ -66,14 +68,38 @@ fn is_msys(exe: &Path) -> bool {
 }
 
 #[cfg(windows)]
-pub use windows::{PaneJobs, start_time};
+use windows::PaneJobs;
+#[cfg(windows)]
+pub use windows::start_time;
+
+/// What the outer job of the pane whose shell is `shell` counted. When
+/// `give`, a pane without jobs gets them first, and its shell is put in
+/// them; otherwise nothing is changed. `None` without jobs: elsewhere than
+/// on Windows, and for the panes that get none (see `PaneJobs::give`).
+#[cfg(windows)]
+pub fn reading(shell: &Shell, give: bool) -> Option<JobReading> {
+    let jobs = if give {
+        PaneJobs::give(shell)
+    } else {
+        PaneJobs::open(shell)
+    };
+    jobs?.read()
+}
 
 #[cfg(not(windows))]
-pub use other::{PaneJobs, start_time};
+pub fn reading(_shell: &crate::usage::Shell, _give: bool) -> Option<JobReading> {
+    None
+}
+
+/// When the process `pid` started; `None` elsewhere than on Windows, where
+/// nothing asks.
+#[cfg(not(windows))]
+pub fn start_time(_pid: u32) -> Option<u64> {
+    None
+}
 
 #[cfg(windows)]
 mod windows {
-    use std::collections::HashSet;
     use std::ffi::{OsString, c_void};
     use std::os::windows::ffi::OsStringExt;
     use std::path::PathBuf;
@@ -126,17 +152,19 @@ mod windows {
         fn SetLastError(code: u32);
     }
 
-    const JOB_OBJECT_ASSIGN_PROCESS: u32 = 0x0001;
     const JOB_OBJECT_QUERY: u32 = 0x0004;
     const PROCESS_TERMINATE: u32 = 0x0001;
     const PROCESS_DUP_HANDLE: u32 = 0x0040;
     const PROCESS_SET_QUOTA: u32 = 0x0100;
     const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
-    /// What a pane's process is opened for: to put it in a job (set quota
-    /// and terminate, which Windows asks for, though nothing is ended), to
-    /// read its start time, its program and whether it is in a job.
-    const PROCESS_ACCESS: u32 =
-        PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_QUERY_LIMITED_INFORMATION;
+    /// What a pane's shell is opened for when its jobs are only read: its
+    /// start time, and whether it is in them.
+    const SHELL_READ: u32 = PROCESS_QUERY_LIMITED_INFORMATION;
+    /// And when it is given its jobs: to be put in them (set quota and
+    /// terminate, which Windows asks for, though nothing is ended) and to
+    /// hold them.
+    const SHELL_CHANGE: u32 =
+        SHELL_READ | PROCESS_SET_QUOTA | PROCESS_TERMINATE | PROCESS_DUP_HANDLE;
     const JOB_OBJECT_LIMIT_BREAKAWAY_OK: u32 = 0x0000_0800;
     const BASIC_ACCOUNTING_INFORMATION: i32 = 1;
     const BASIC_PROCESS_ID_LIST: i32 = 3;
@@ -270,9 +298,8 @@ mod windows {
     impl Job {
         fn open(name: &str) -> Option<Self> {
             let wide = wide(name);
-            let access = JOB_OBJECT_QUERY | JOB_OBJECT_ASSIGN_PROCESS;
             // SAFETY: a NUL-terminated name.
-            let handle = unsafe { OpenJobObjectW(access, 0, wide.as_ptr()) };
+            let handle = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr()) };
             Some(Self {
                 name: name.to_string(),
                 handle: Owned::new(handle)?,
@@ -280,8 +307,8 @@ mod windows {
         }
 
         /// Creates the job `name`, held by `holder` (see `hold_in`), or opens
-        /// it when it exists: the run that created it holds it, or will; a
-        /// new one lets its processes leave it when `breakaway`.
+        /// it when it exists: the run that created it set it, and had it held.
+        /// A new one lets its processes leave it when `breakaway`.
         fn create(name: &str, breakaway: bool, holder: &Owned) -> Result<Self, String> {
             let wide = wide(name);
             // SAFETY: no pointer; then default security, a NUL-terminated
@@ -417,72 +444,71 @@ mod windows {
         }
     }
 
-    /// The jobs of one pane, opened for one run.
+    /// The outer job of one pane, opened for one run.
     pub struct PaneJobs {
-        /// The shell's process, which holds the jobs.
-        holder: Owned,
+        /// The pane's shell, which holds its jobs.
+        shell: Owned,
         outer: Job,
-        inner: Job,
     }
 
     impl PaneJobs {
-        /// The pane's jobs, if a run gave them to it; `None` too once its
-        /// shell ended.
+        /// The pane's outer job, if a run gave the pane its jobs, to be
+        /// read; `None` too once its shell ended.
         pub fn open(shell: &Shell) -> Option<Self> {
-            // The jobs first: most panes have none (`jobs = false`).
+            // The job first: a pane may have none.
             let outer = Job::open(&outer_name(shell))?;
-            let inner = Job::open(&inner_name(shell))?;
             Some(Self {
-                holder: open_shell(shell)?,
+                shell: open_shell(shell, SHELL_READ)?,
                 outer,
-                inner,
             })
         }
 
-        /// The pane's jobs, given now when it has none yet, and the shell in
-        /// both (a run may have stopped before). `None` when that fails,
-        /// which is logged, when the shell cannot be changed (ended,
-        /// elevated), and for a shell that gets none:
+        /// The pane's outer job, the pane given its jobs first when it has
+        /// none, and its shell put in those it is not in (a run may have
+        /// stopped before). `None` when that fails, which is logged, when
+        /// the shell cannot be changed (ended, elevated), and for a shell
+        /// that gets no jobs:
         /// - one already in a job (Herdr started by a program that puts its
         ///   processes in one): nested in it, the pane's jobs would change
         ///   what it does to them;
         /// - an MSYS2 or Cygwin one (Git Bash): it starts each program
         ///   outside its job when the job lets it, so that every one would
-        ///   spend its first seconds in the outer job only.
-        pub fn open_or_create(shell: &Shell) -> Option<Self> {
-            if let Some(jobs) = Self::open(shell) {
-                // Not in them yet, the shell may have gone into a job of
-                // its own since they were made: the outer job, empty, would
-                // nest in it.
-                if !jobs.outer.holds(&jobs.holder) && in_a_job(&jobs.holder) {
-                    return None;
-                }
-                jobs.shell_in(true);
-                return Some(jobs);
-            }
-            let holder = open_shell(shell)?;
-            if in_a_job(&holder) || program(&holder).is_some_and(|exe| is_msys(&exe)) {
+        ///   run in the outer job only.
+        pub fn give(shell: &Shell) -> Option<Self> {
+            let process = open_shell(shell, SHELL_CHANGE)?;
+            // In the outer job, the shell is in the pane's jobs, or a run
+            // stopped before the inner one: the only job it may be in.
+            let joined = Job::open(&outer_name(shell)).is_some_and(|job| job.holds(&process));
+            if !joined && (in_a_job(&process) || program(&process).is_some_and(|exe| is_msys(&exe)))
+            {
                 return None;
             }
-            Self::create(shell, holder)
+            Self::join(shell, process)
                 .inspect_err(|e| eprintln!("herdr-sidebar : {e}"))
                 .ok()
         }
 
-        fn create(shell: &Shell, holder: Owned) -> Result<Self, String> {
+        /// Makes the jobs that are not there yet, and puts the shell in
+        /// those it is not in.
+        fn join(shell: &Shell, process: Owned) -> Result<Self, String> {
             // Held before the shell joins: a job it is in but that nobody
             // holds could not be found by name again.
-            let outer = Job::create(&outer_name(shell), false, &holder)?;
-            let inner = Job::create(&inner_name(shell), true, &holder)?;
+            let outer = Job::create(&outer_name(shell), false, &process)?;
+            let inner = Job::create(&inner_name(shell), true, &process)?;
             // The outer job first: the inner one, empty, then nests in it.
+            // No other process is ever put in them: empty, a job nests in
+            // the job of the first process put in it, whose limits would
+            // then apply to the pane's (a Node's job ends its processes
+            // with it).
             for job in [&outer, &inner] {
-                job.assign(&holder)
-                    .map_err(|e| format!("shell {} hors du job : erreur {e}", shell.pid))?;
+                if !job.holds(&process) {
+                    job.assign(&process)
+                        .map_err(|e| format!("shell {} hors du job : erreur {e}", shell.pid))?;
+                }
             }
             Ok(Self {
-                holder,
+                shell: process,
                 outer,
-                inner,
             })
         }
 
@@ -490,53 +516,16 @@ mod windows {
         /// is in it: once it joins, the job counts all the CPU the shell
         /// used before, which a reading saved earlier would add at once.
         pub fn read(&self) -> Option<JobReading> {
-            self.outer.holds(&self.holder).then(|| self.outer.read())?
-        }
-
-        /// Puts back in the inner job the processes of the outer one that
-        /// left it, as `outer`, this run's reading of it, tells.
-        pub fn renest(&self, outer: &JobReading) {
-            if !self.shell_in(false) {
-                return;
-            }
-            // The inner job's processes are some of the outer one's.
-            let inner: HashSet<u32> = self
-                .inner
-                .members(outer.members.len())
-                .unwrap_or_default()
-                .into_iter()
-                .collect();
-            for &pid in outer.members.iter().filter(|pid| !inner.contains(pid)) {
-                // Still in the outer job once opened: not another process
-                // that took the pid of one that ended.
-                if let Some(process) = open_process(pid, PROCESS_ACCESS)
-                    && self.outer.holds(&process)
-                {
-                    // Refused for a process in a job of its own nested in
-                    // the outer one: it stays in the outer one, counted.
-                    let _ = self.inner.assign(&process);
-                }
-            }
-        }
-
-        /// Whether the shell is in both jobs; when `join`, it is put in
-        /// those it is not in. No other process is put in them before:
-        /// empty, a job nests in the job of the first process put in it,
-        /// whose limits then apply to the pane's (a Node's job ends its
-        /// processes with it).
-        fn shell_in(&self, join: bool) -> bool {
-            [&self.outer, &self.inner]
-                .iter()
-                .all(|job| job.holds(&self.holder) || join && job.assign(&self.holder).is_ok())
+            self.outer.holds(&self.shell).then(|| self.outer.read())?
         }
     }
 
     /// The pane's shell, if it is still the one started at its start time
     /// (as `sysinfo` tells it, to the second, from the same Windows time),
-    /// opened to hold its jobs and to join them; `None` too for a shell this
-    /// process may not change (elevated, or another user's).
-    fn open_shell(shell: &Shell) -> Option<Owned> {
-        let process = open_process(shell.pid, PROCESS_ACCESS | PROCESS_DUP_HANDLE)?;
+    /// opened with `access`; `None` too for a shell this process may not
+    /// open so (elevated, or another user's).
+    fn open_shell(shell: &Shell, access: u32) -> Option<Owned> {
+        let process = open_process(shell.pid, access)?;
         (started_at(&process) == Some(shell.start_time)).then_some(process)
     }
 
@@ -586,97 +575,13 @@ mod windows {
             Child(child, start)
         }
 
-        fn shell_of(process: &Child) -> Shell {
-            Shell {
-                terminal_id: "test".into(),
-                pid: process.pid(),
-                start_time: process.1,
-            }
-        }
-
-        #[test]
-        fn jobs_are_found_by_name_and_renest_puts_back_in_the_inner_one() {
-            let shell_process = sleeper();
-            let shell = shell_of(&shell_process);
-            assert!(PaneJobs::open(&shell).is_none());
-            // Not `open_or_create`: the tests may run in a job of their own.
-            let jobs = PaneJobs::create(&shell, open_shell(&shell).unwrap()).unwrap();
-            assert_eq!(jobs.read().unwrap().members, [shell.pid]);
-            // A later run opens them by name, as long as the shell runs.
-            drop(jobs);
-            let jobs = PaneJobs::open(&shell).unwrap();
-            assert_eq!(jobs.read().unwrap().members, [shell.pid]);
-            assert!(jobs.inner.holds(&jobs.holder));
-            // One in the outer job only is put back in the inner one.
-            let alone = sleeper();
-            let process = open_process(alone.pid(), PROCESS_ACCESS).unwrap();
-            jobs.outer.assign(&process).unwrap();
-            assert!(!jobs.inner.holds(&process));
-            jobs.renest(&jobs.read().unwrap());
-            assert!(jobs.inner.holds(&process));
-        }
-
-        #[test]
-        fn renest_waits_for_the_shell_in_both_jobs() {
-            let shell_process = sleeper();
-            let shell = shell_of(&shell_process);
-            // Jobs a run made but stopped before putting the shell in the
-            // inner one.
-            let holder = open_shell(&shell).unwrap();
-            let outer = Job::create(&outer_name(&shell), false, &holder).unwrap();
-            let _inner = Job::create(&inner_name(&shell), true, &holder).unwrap();
-            // Not read before the shell is in it.
-            assert!(PaneJobs::open(&shell).unwrap().read().is_none());
-            outer.assign(&holder).unwrap();
-            let other = sleeper();
-            let process = open_process(other.pid(), PROCESS_ACCESS).unwrap();
-            outer.assign(&process).unwrap();
-            let jobs = PaneJobs::open(&shell).unwrap();
-            jobs.renest(&jobs.read().unwrap());
-            assert!(!jobs.inner.holds(&process));
-            // The next `tick` puts the shell in it first, then renests.
-            let jobs = PaneJobs::open_or_create(&shell).unwrap();
-            assert!(jobs.inner.holds(&holder));
-            jobs.renest(&jobs.read().unwrap());
-            assert!(jobs.inner.holds(&process));
-        }
+        // The jobs themselves are played with real process trees, outside
+        // the job `cargo test` runs in: see `scenarios`.
 
         #[test]
         fn this_test_s_program_is_read() {
             let me = open_process(std::process::id(), PROCESS_QUERY_LIMITED_INFORMATION).unwrap();
             assert_eq!(program(&me), std::env::current_exe().ok());
-        }
-    }
-}
-
-#[cfg(not(windows))]
-mod other {
-    use super::JobReading;
-    use crate::usage::Shell;
-
-    /// No job objects elsewhere than on Windows: no pane has jobs, and
-    /// neither `open` nor `open_or_create` gives one.
-    pub enum PaneJobs {}
-
-    pub fn start_time(_pid: u32) -> Option<u64> {
-        None
-    }
-
-    impl PaneJobs {
-        pub fn open(_shell: &Shell) -> Option<Self> {
-            None
-        }
-
-        pub fn open_or_create(_shell: &Shell) -> Option<Self> {
-            None
-        }
-
-        pub fn read(&self) -> Option<JobReading> {
-            match *self {}
-        }
-
-        pub fn renest(&self, _outer: &JobReading) {
-            match *self {}
         }
     }
 }
