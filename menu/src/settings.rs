@@ -1456,6 +1456,24 @@ mod tests {
     }
 
     #[test]
+    fn a_long_description_shows_whole() {
+        let mut state = state();
+        state.tab = Tab::Sidebar;
+        state.selected = state
+            .items()
+            .iter()
+            .position(|&item| item == Item::Jobs)
+            .unwrap();
+        let text = rendered(&state, 100, 40);
+        let about: String = text
+            .lines()
+            .skip_while(|line| !line.contains("jobs · sidebar.toml"))
+            .collect();
+        assert!(about.contains("Git Bash (MSYS2)."), "{text}");
+        assert!(!about.contains('…'), "{text}");
+    }
+
+    #[test]
     fn any_size_draws_without_panic() {
         let mut state = state();
         state.status = Some((

@@ -148,7 +148,9 @@ impl Pen<'_> {
 }
 
 /// The rows of the screen, from its height: the smaller it is, the fewer
-/// rows around the list; the taller, the more for the description.
+/// rows around the list; the taller, the more for the description, which
+/// gets the `about` rows it asks for when the list, of `list` lines, leaves
+/// them: the list keeps those it needs, up to half of what the two share.
 struct Areas {
     title: Option<u16>,
     /// First row of the list, and how many rows it has.
@@ -162,7 +164,7 @@ struct Areas {
     footer: Option<u16>,
 }
 
-fn areas(height: u16) -> Areas {
+fn areas(height: u16, about: u16, list: u16) -> Areas {
     let h = height;
     let none = Areas {
         title: None,
@@ -176,11 +178,14 @@ fn areas(height: u16) -> Areas {
     };
     match h {
         12.. => {
-            let about_rows = match h {
+            let least = match h {
                 20.. => 3,
                 14.. => 2,
                 _ => 1,
             };
+            let shared = h - 5;
+            let most = (shared - list.min(shared / 2)).max(least);
+            let about_rows = about.clamp(least, most);
             Areas {
                 title: Some(0),
                 list: 2,
@@ -380,6 +385,16 @@ fn lines(
     (lines, wrapped)
 }
 
+/// The cells of a line of the description.
+fn about_room(cols: &Columns) -> usize {
+    usize::from(cols.right.saturating_sub(cols.left + 2))
+}
+
+/// A count of rows, as the screen's height is counted.
+fn clamped(rows: usize) -> u16 {
+    u16::try_from(rows).unwrap_or(u16::MAX)
+}
+
 /// `text` cut into lines of `cells` between its words, `rows` at most, the
 /// last cut with `…` when the text goes on.
 fn wrap_words(text: &str, cells: usize, rows: usize) -> Vec<String> {
@@ -529,12 +544,10 @@ pub fn render(state: &State, width: u16, height: u16) -> Drawn {
         hits: &mut hits,
         hover: state.hover,
     };
-    let areas = areas(height);
     let rows = state.rows();
     let items = state.items();
     let index = state.selected.min(items.len() - 1);
     let selected = items[index];
-    let visible = usize::from(areas.rows);
     // The actions, without a value, take the whole row.
     let label_width = items
         .iter()
@@ -545,6 +558,16 @@ pub fn render(state: &State, width: u16, height: u16) -> Drawn {
     // The scrollbar when the lines do not fit, which takes a column from them.
     let mut cols = columns(width, label_width, false);
     let (mut lines, mut wrapped) = self::lines(state, &rows, &cols, selected);
+    // The longest description of the tab, so that its rows do not move
+    // with the selection; measured with the scrollbar, the narrowest.
+    let room = about_room(&columns(width, label_width, true));
+    let about = items
+        .iter()
+        .map(|&item| wrap_words(state.about(item).0, room, usize::MAX).len())
+        .max()
+        .unwrap_or(0);
+    let areas = areas(height, clamped(about), clamped(lines.len()));
+    let visible = usize::from(areas.rows);
     if lines.len() > visible {
         cols = columns(width, label_width, true);
         (lines, wrapped) = self::lines(state, &rows, &cols, selected);
@@ -638,7 +661,7 @@ pub fn render(state: &State, width: u16, height: u16) -> Drawn {
 
     if let Some(y) = areas.about {
         let x = cols.left + 2;
-        let room = usize::from(cols.right.saturating_sub(x));
+        let room = about_room(&cols);
         let rows = usize::from(areas.about_rows);
         let mut what = what.to_string();
         // Without the rule, the setting and its files after the text.
@@ -1026,25 +1049,42 @@ mod tests {
 
     #[test]
     fn the_rows_around_the_list_shrink_with_the_screen() {
-        let tall = areas(30);
+        let tall = areas(30, 0, 0);
         assert_eq!((tall.list, tall.rows, tall.about_rows), (2, 22, 3));
         assert_eq!(tall.footer, Some(29));
         assert_eq!(tall.about, Some(25));
         assert_eq!(tall.rule, Some(24));
-        let medium = areas(16);
+        let medium = areas(16, 0, 0);
         assert_eq!((medium.rows, medium.about_rows), (9, 2));
-        let small = areas(12);
+        let small = areas(12, 0, 0);
         assert_eq!((small.rows, small.rule, small.about), (6, Some(8), Some(9)));
-        let short = areas(9);
+        let short = areas(9, 0, 0);
         assert_eq!((short.list, short.rows, short.rule), (1, 5, None));
-        let tiny = areas(6);
+        let tiny = areas(6, 0, 0);
         assert_eq!(
             (tiny.about, tiny.status, tiny.footer),
             (None, Some(4), Some(5))
         );
-        assert_eq!(areas(3).rows, 2);
-        assert_eq!(areas(1).footer, None);
-        assert_eq!(areas(0).rows, 0);
+        assert_eq!(areas(3, 0, 0).rows, 2);
+        assert_eq!(areas(1, 0, 0).footer, None);
+        assert_eq!(areas(0, 0, 0).rows, 0);
+    }
+
+    #[test]
+    fn the_description_takes_the_rows_the_list_leaves() {
+        // A short list: every row asked for.
+        let free = areas(30, 6, 4);
+        assert_eq!((free.rows, free.about_rows), (19, 6));
+        assert_eq!((free.rule, free.about), (Some(21), Some(22)));
+        // A long one keeps half of what the two share.
+        let full = areas(30, 20, 40);
+        assert_eq!((full.rows, full.about_rows), (12, 13));
+        // A list in between keeps its lines.
+        let some = areas(30, 20, 8);
+        assert_eq!((some.rows, some.about_rows), (8, 17));
+        // Never under what the height gives a short description.
+        assert_eq!(areas(12, 5, 40).about_rows, 4);
+        assert_eq!(areas(12, 0, 40).about_rows, 1);
     }
 
     #[test]
