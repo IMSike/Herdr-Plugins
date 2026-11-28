@@ -18,7 +18,7 @@ use crossterm::terminal;
 use files::Files;
 use herdr_api::NumberFormat;
 use herdr_api::links::FileAction;
-use herdr_api::sidebar::{self, Levels, Settings, Thresholds, check_thresholds};
+use herdr_api::sidebar::{self, Jobs, Levels, Settings, Thresholds, check_thresholds};
 use std::io;
 use toml_edit::Value;
 use view::Target;
@@ -147,6 +147,21 @@ fn yes_no(value: bool) -> Shown {
     Shown::Choice {
         options: vec!["non".into(), "oui".into()],
         current: usize::from(value),
+    }
+}
+
+/// The place of a value of `jobs` among those the screen shows
+/// (`Jobs::ALL`).
+fn jobs_index(jobs: Jobs) -> usize {
+    Jobs::ALL.iter().position(|&j| j == jobs).unwrap_or(0)
+}
+
+/// What the screen calls a value of `jobs`.
+fn jobs_label(jobs: Jobs) -> &'static str {
+    match jobs {
+        Jobs::Off => "non",
+        Jobs::Safe => "sûr",
+        Jobs::Full => "exhaustif",
     }
 }
 
@@ -423,7 +438,11 @@ impl State {
                 ]);
                 // Job objects are Windows' own.
                 if cfg!(windows) {
-                    rows.push(Row::Item(Item::Jobs));
+                    rows.extend([
+                        Row::Blank,
+                        Row::Header(Section::Danger),
+                        Row::Item(Item::Jobs),
+                    ]);
                 }
             }
             Tab::Links => {
@@ -572,7 +591,10 @@ impl State {
             Item::CheckUpdates => yes_no(self.menu.check_updates),
             Item::Ttl => Shown::Number(format!("{} s", sidebar.map_or(0, |s| s.ttl_seconds))),
             Item::Shells => Shown::List(sidebar.map_or_else(Vec::new, |s| s.shells.clone())),
-            Item::Jobs => yes_no(sidebar.is_some_and(|s| s.jobs)),
+            Item::Jobs => Shown::Choice {
+                options: Jobs::ALL.map(|j| jobs_label(j).into()).to_vec(),
+                current: sidebar.map_or(0, |s| jobs_index(s.jobs)),
+            },
             Item::TabBar => yes_no(sidebar.is_some_and(|s| s.tab_bar)),
             Item::Colors => yes_no(sidebar.is_some_and(|s| s.colors)),
             Item::Levels(which) => Shown::Levels(
@@ -668,7 +690,7 @@ impl State {
                 side.into(),
             ),
             Item::Jobs => (
-                "Compte aussi les processus qu'un agent laisse tourner après la fin de la commande qui les a lancés (tâches de fond, serveurs de dev), et le CPU des processus brefs, en mettant chaque pane dans des jobs Windows. Attention : sous une commande qu'un agent lance hors de son job (Claude Code le fait), un programme qui exige de quitter le sien pour lancer un processus échoue, avec un simple « Accès refusé ». Cas rare, qui ne devrait pas se présenter en usage normal (Claude Code et Playwright fonctionnent). Sans effet sur les processus déjà lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par exemple), ni sur les panes dont le shell est Git Bash (MSYS2). Une fois désactivé, un pane neuf n'a plus de job ; ceux qui en ont un le gardent jusqu'à leur fermeture.",
+                "Compte aussi les processus qu'un agent laisse tourner après la fin de la commande qui les a lancés (tâches de fond, serveurs de dev), et le CPU des processus brefs, en mettant le shell de chaque pane dans des jobs Windows, pour de bon : il y reste jusqu'à la fermeture du pane. « sûr » : aucun programme n'est gêné, mais ce qu'un programme lance hors de son job n'est pas compté, dont les commandes de Claude Code. « exhaustif » : ces commandes sont comptées aussi ; en contrepartie, sous l'une d'elles, un programme qui exige de quitter son job pour lancer un processus échoue, avec un simple « Accès refusé » (cas rare : Claude Code et Playwright fonctionnent). Revenir à « sûr » ou à « non » lève cette contrainte en quelques secondes. Sans effet sur les processus déjà lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par exemple), ni sur les panes dont le shell est Git Bash (MSYS2).",
                 "jobs",
                 side.into(),
             ),
@@ -991,7 +1013,15 @@ impl State {
                     s.ttl_seconds = value
                 })?
             }
-            Item::Jobs => self.toggle_sidebar("jobs", |s| &mut s.jobs)?,
+            Item::Jobs => {
+                let count = Jobs::ALL.len();
+                let next =
+                    jobs_index(self.sidebar.as_ref()?.jobs) + if forward { 1 } else { count - 1 };
+                let value = Jobs::ALL[next % count];
+                self.set_in_sidebar("jobs", herdr_api::name_of(&value).into(), |s| {
+                    s.jobs = value
+                })?
+            }
             Item::TabBar => self.toggle_sidebar("tab_bar", |s| &mut s.tab_bar)?,
             Item::Colors => self.toggle_sidebar("colors", |s| &mut s.colors)?,
             // Typed, see `change`.
@@ -1564,6 +1594,26 @@ mod tests {
             state.shown(Item::MemoryUnit),
             Shown::Choice { current: 0, .. }
         ));
+    }
+
+    #[test]
+    fn the_jobs_go_through_their_three_values() {
+        let dir = herdr_api::TempDir::new("menu-jobs").unwrap();
+        let mut state = state_in(&dir);
+        let jobs = |s: &State| s.sidebar.as_ref().unwrap().jobs;
+        assert_eq!(jobs(&state), Jobs::Off);
+        // Left of the first value does nothing.
+        state.change(Item::Jobs, false, false);
+        assert_eq!(jobs(&state), Jobs::Off);
+        state.change(Item::Jobs, true, false);
+        assert_eq!(jobs(&state), Jobs::Safe);
+        state.choose(Item::Jobs, 2);
+        assert_eq!(jobs(&state), Jobs::Full);
+        let written = Settings::read(&dir.join(sidebar::SETTINGS_FILE)).unwrap();
+        assert_eq!(written.jobs, Jobs::Full);
+        // Enter goes round.
+        state.change(Item::Jobs, true, true);
+        assert_eq!(jobs(&state), Jobs::Off);
     }
 
     #[test]

@@ -1,5 +1,5 @@
 //! Scenario bench of the pane jobs: real process trees, played once without
-//! the jobs, then with them, and compared. What a process does without the
+//! the jobs, then with each of their settings, and compared. What a process does without the
 //! jobs (start, leave its job, end with its parent, outlive it), it must do
 //! with them: that is the one rule the jobs may never break, a wrong figure
 //! being the lesser harm.
@@ -17,8 +17,8 @@
 //! code it judges, and only calls what a run calls: `reading`.
 //!
 //! A defect found by a review comes here first, as a scenario that fails,
-//! then is fixed. What the jobs are known to change is written as a test
-//! too (`a_command_out_of_its_job_cannot_leave_it_again`).
+//! then is fixed. What `jobs = "full"` is known to change is written as a
+//! test too (`a_command_out_of_its_job_cannot_leave_it_again`).
 
 use std::collections::HashMap;
 use std::os::windows::io::AsRawHandle;
@@ -26,6 +26,8 @@ use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
+
+use herdr_api::sidebar::Jobs;
 
 use super::{JobReading, inner_name, outer_name, reading, start_time};
 use crate::usage::Shell;
@@ -324,16 +326,6 @@ fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// The plugin, for one play of a scenario.
-#[derive(Debug, Clone, Copy, PartialEq)]
-enum Plugin {
-    /// `jobs = false`, where a run asks nothing of the jobs: what the
-    /// processes do by themselves.
-    Off,
-    /// `jobs = true`.
-    On,
-}
-
 /// What an earlier run left of a pane's jobs.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Left {
@@ -347,7 +339,9 @@ enum Left {
 /// its shell.
 struct Pane {
     dir: PathBuf,
-    plugin: Plugin,
+    /// The setting `jobs`, which a play may change. With `Jobs::Off` from
+    /// the start, the play shows what the processes do by themselves.
+    mode: Jobs,
     shell: Shell,
     processes: HashMap<String, Process>,
     /// Jobs of the pane the play made itself, held as its shell would.
@@ -358,9 +352,9 @@ struct Pane {
 
 impl Pane {
     /// Starts the scenario's root, the `shell` actor, outside every job.
-    fn start(name: &str, plugin: Plugin, scripts: &[(&str, &str)]) -> Self {
+    fn start(name: &str, mode: Jobs, scripts: &[(&str, &str)]) -> Self {
         let dir = std::env::temp_dir().join(format!(
-            "herdr-sidebar-scenario-{}-{name}-{plugin:?}",
+            "herdr-sidebar-scenario-{}-{name}-{mode:?}",
             std::process::id()
         ));
         let _ = std::fs::remove_dir_all(&dir);
@@ -394,7 +388,7 @@ impl Pane {
         assert!(started.success(), "WMI n'a pas lancé le shell du scénario");
         let mut pane = Self {
             dir,
-            plugin,
+            mode,
             shell: Shell {
                 terminal_id: "scenario".into(),
                 pid: 0,
@@ -498,10 +492,12 @@ impl Pane {
 
     /// Leaves the pane's jobs as a run stopped midway would.
     fn leave(&mut self, state: Left) {
-        if self.plugin == Plugin::Off {
-            return;
-        }
-        let outer = Job::create(Some(&outer_name(&self.shell)), 0);
+        let limits = match self.mode {
+            Jobs::Off => return,
+            Jobs::Safe => sys::BREAKAWAY_OK,
+            Jobs::Full => 0,
+        };
+        let outer = Job::create(Some(&outer_name(&self.shell)), limits);
         let inner = Job::create(Some(&inner_name(&self.shell)), sys::BREAKAWAY_OK);
         if state == Left::ShellInOuter {
             outer.assign(self.process("shell").raw()).unwrap();
@@ -513,18 +509,17 @@ impl Pane {
     /// on time: both ask the same of the jobs, and `tick` counts what it
     /// gets.
     fn tick(&self) -> Option<JobReading> {
-        (self.plugin == Plugin::On)
-            .then(|| reading(&self.shell, true))
-            .flatten()
+        reading(&self.shell, self.mode, true)
     }
 
-    /// With `jobs = true`, the pane's jobs must count these actors now.
+    /// With jobs, the pane's must count these actors now.
     fn counts(&self, labels: &[&str]) {
-        if self.plugin != Plugin::On {
+        if self.mode == Jobs::Off {
             return;
         }
         // As `herdr-sidebar show` reads them.
-        let reading = reading(&self.shell, false).expect("les jobs du pane ne se lisent pas");
+        let reading =
+            reading(&self.shell, self.mode, false).expect("les jobs du pane ne se lisent pas");
         for label in labels {
             assert!(
                 self.in_outer(label),
@@ -535,6 +530,20 @@ impl Pane {
                 std::fs::read_to_string(file).ok()?.parse::<u32>().ok()
             });
             assert!(reading.members.contains(&pid), "{label} n'est pas compté");
+        }
+    }
+
+    /// These actors were started outside their job, or by one that was:
+    /// `full` must count them, and `safe` leave them in no job.
+    fn counts_when_full(&self, labels: &[&str]) {
+        match self.mode {
+            Jobs::Off => {}
+            Jobs::Safe => {
+                for label in labels {
+                    assert!(!self.process(label).in_a_job(), "{label} est dans un job");
+                }
+            }
+            Jobs::Full => self.counts(labels),
         }
     }
 
@@ -567,25 +576,32 @@ impl Drop for Pane {
     }
 }
 
-/// Plays the scenario with `jobs = false` and with `jobs = true`: the
-/// processes must do the same in both.
-fn same_with_and_without(name: &str, scripts: &[(&str, &str)], play: impl Fn(&mut Pane)) {
-    let traces = [Plugin::Off, Plugin::On].map(|plugin| {
-        let mut pane = Pane::start(name, plugin, scripts);
+/// Plays the scenario without jobs, then with each of `modes`: the
+/// processes must do the same in all.
+fn same_as_without(name: &str, modes: &[Jobs], scripts: &[(&str, &str)], play: impl Fn(&mut Pane)) {
+    let trace = |mode| {
+        let mut pane = Pane::start(name, mode, scripts);
         play(&mut pane);
-        if plugin == Plugin::Off {
-            assert!(!pane.has_jobs(), "jobs = false a donné des jobs au pane");
+        if mode == Jobs::Off {
+            assert!(!pane.has_jobs(), "des jobs donnés au pane sans le réglage");
         }
         // Shown when the test fails.
-        println!("{plugin:?}: {:?}", pane.trace);
+        println!("{mode:?}: {:?}", pane.trace);
         std::mem::take(&mut pane.trace)
-    });
-    assert!(!traces[0].is_empty());
-    assert_eq!(
-        traces[0], traces[1],
-        "jobs = true change ce que font les processus"
-    );
+    };
+    let alone = trace(Jobs::Off);
+    assert!(!alone.is_empty());
+    for &mode in modes {
+        assert_eq!(
+            alone,
+            trace(mode),
+            "jobs = {mode:?} change ce que font les processus"
+        );
+    }
 }
+
+/// The two settings that give jobs.
+const WITH_JOBS: &[Jobs] = &[Jobs::Safe, Jobs::Full];
 
 /// An agent that starts its commands outside its job, as Claude Code does,
 /// and a command that starts a server.
@@ -597,17 +613,18 @@ const AGENT: &[(&str, &str)] = &[
 
 #[test]
 fn an_agent_s_commands_start_and_are_counted_their_parents_gone_or_not() {
-    same_with_and_without("agent", AGENT, |pane| {
+    same_as_without("agent", WITH_JOBS, AGENT, |pane| {
         pane.tick();
         pane.signal("go");
         pane.starts("agent");
         pane.signal("a1");
         pane.starts("command");
-        pane.counts(&["shell", "agent", "command"]);
+        pane.counts(&["shell", "agent"]);
+        pane.counts_when_full(&["command"]);
         pane.tick();
         pane.signal("c1");
         pane.starts("server");
-        pane.counts(&["server"]);
+        pane.counts_when_full(&["server"]);
         // Its parents gone, the server is still the pane's.
         pane.kill("command");
         pane.kill("agent");
@@ -615,8 +632,9 @@ fn an_agent_s_commands_start_and_are_counted_their_parents_gone_or_not() {
         pane.tick();
         pane.survives("server");
         pane.survives("shell");
-        pane.counts(&["shell", "server"]);
-        if pane.plugin == Plugin::On {
+        pane.counts(&["shell"]);
+        pane.counts_when_full(&["server"]);
+        if pane.mode != Jobs::Off {
             // No run moves a process: each is where Windows put it.
             assert!(pane.in_inner("shell"));
             assert!(!pane.in_inner("server"));
@@ -629,7 +647,7 @@ fn an_agent_s_commands_start_and_are_counted_their_parents_gone_or_not() {
 /// still counted.
 #[test]
 fn jobs_left_without_their_shell_count_what_leaves_the_inner_one() {
-    let mut pane = Pane::start("left-agent", Plugin::On, AGENT);
+    let mut pane = Pane::start("left-agent", Jobs::Full, AGENT);
     pane.leave(Left::JobsOnly);
     pane.tick();
     pane.signal("go");
@@ -639,20 +657,22 @@ fn jobs_left_without_their_shell_count_what_leaves_the_inner_one() {
     pane.counts(&["shell", "agent", "command"]);
 }
 
-/// The known cost of the jobs (ADR 0014): started outside the inner job, a
-/// process cannot start another outside its job, which the outer one is
-/// now; no run changes that.
+/// An agent whose command starts processes outside its job in turn.
+const LEAVERS: &[(&str, &str)] = &[
+    ("shell", "wait go\nspawn plain agent"),
+    ("agent", "wait a1\nspawn breakaway command"),
+    (
+        "command",
+        "wait c1\nspawn breakaway server\nwait c2\nspawn breakaway second\nwait c3\nspawn plain third",
+    ),
+];
+
+/// The known cost of `jobs = "full"` (ADR 0014): started outside the inner
+/// job, a process cannot start another outside its job, which the outer one
+/// is now; no run changes that.
 #[test]
 fn a_command_out_of_its_job_cannot_leave_it_again() {
-    let scripts = &[
-        ("shell", "wait go\nspawn plain agent"),
-        ("agent", "wait a1\nspawn breakaway command"),
-        (
-            "command",
-            "wait c1\nspawn breakaway server\nwait c2\nspawn breakaway second\nwait c3\nspawn plain third",
-        ),
-    ];
-    let mut pane = Pane::start("limit", Plugin::On, scripts);
+    let mut pane = Pane::start("limit", Jobs::Full, LEAVERS);
     pane.tick();
     pane.signal("go");
     pane.starts("agent");
@@ -676,6 +696,82 @@ fn a_command_out_of_its_job_cannot_leave_it_again() {
             "third starts"
         ]
     );
+}
+
+/// What `jobs = "safe"` is for: the same processes all start.
+#[test]
+fn a_command_out_of_its_job_leaves_it_again_when_safe() {
+    same_as_without("leavers", &[Jobs::Safe], LEAVERS, |pane| {
+        pane.tick();
+        pane.signal("go");
+        pane.starts("agent");
+        pane.signal("a1");
+        pane.starts("command");
+        pane.signal("c1");
+        assert!(pane.starts("server"));
+        pane.tick();
+        pane.signal("c2");
+        assert!(pane.starts("second"));
+        pane.signal("c3");
+        assert!(pane.starts("third"));
+        pane.counts(&["shell", "agent"]);
+        pane.counts_when_full(&["command", "server", "second", "third"]);
+    });
+}
+
+/// The setting changed under running processes: the next `tick` lifts
+/// what `"full"` kept a command from, back to `"safe"` or to `"off"`.
+#[test]
+fn leaving_full_lets_a_command_leave_its_job_again() {
+    for mode in [Jobs::Safe, Jobs::Off] {
+        let mut pane = Pane::start(&format!("lifted-{mode:?}"), Jobs::Full, LEAVERS);
+        pane.tick();
+        pane.signal("go");
+        pane.starts("agent");
+        pane.signal("a1");
+        pane.starts("command");
+        pane.signal("c1");
+        assert!(!pane.starts("server"));
+        pane.mode = mode;
+        assert_eq!(pane.tick().is_some(), mode == Jobs::Safe, "{mode:?}");
+        pane.signal("c2");
+        assert!(pane.starts("second"), "{mode:?}");
+        assert!(!pane.process("second").in_a_job(), "{mode:?}");
+    }
+}
+
+/// `"full"` coming after `"safe"`, or after `"off"` that followed it: a
+/// running agent's next command is counted, and one that left the jobs
+/// before is as free as it was.
+#[test]
+fn full_coming_later_counts_the_next_command_and_holds_no_earlier_one() {
+    let scripts = &[
+        ("shell", "wait go\nspawn plain agent"),
+        (
+            "agent",
+            "wait a1\nspawn breakaway early\nwait a2\nspawn breakaway command",
+        ),
+        ("early", "wait e1\nspawn breakaway free"),
+    ];
+    for through_off in [false, true] {
+        let mut pane = Pane::start(&format!("later-{through_off}"), Jobs::Safe, scripts);
+        pane.tick();
+        pane.signal("go");
+        pane.starts("agent");
+        pane.signal("a1");
+        assert!(pane.starts("early"));
+        if through_off {
+            pane.mode = Jobs::Off;
+            pane.tick();
+        }
+        pane.mode = Jobs::Full;
+        pane.tick();
+        pane.signal("a2");
+        assert!(pane.starts("command"), "off entre-temps : {through_off}");
+        pane.counts(&["shell", "agent", "command"]);
+        pane.signal("e1");
+        assert!(pane.starts("free"), "off entre-temps : {through_off}");
+    }
 }
 
 /// A Node: its child processes are in a job of its own and end with it;
@@ -716,7 +812,7 @@ fn node(pane: &mut Pane, jobs_come: impl Fn(&mut Pane, bool)) {
 
 #[test]
 fn a_node_s_processes_end_and_live_as_without_jobs() {
-    same_with_and_without("node", NODE, |pane| {
+    same_as_without("node", WITH_JOBS, NODE, |pane| {
         node(pane, |pane, running| {
             if !running {
                 pane.tick();
@@ -728,7 +824,7 @@ fn a_node_s_processes_end_and_live_as_without_jobs() {
 
 #[test]
 fn a_node_already_running_keeps_its_own_job_for_its_processes() {
-    same_with_and_without("node-first", NODE, |pane| {
+    same_as_without("node-first", WITH_JOBS, NODE, |pane| {
         node(pane, |pane, running| {
             if running {
                 pane.tick();
@@ -772,7 +868,7 @@ wait n3
 exit",
         ),
     ];
-    same_with_and_without("agent-node", scripts, |pane| {
+    same_as_without("agent-node", WITH_JOBS, scripts, |pane| {
         pane.tick();
         pane.signal("go");
         pane.starts("agent");
@@ -827,7 +923,7 @@ wait p3
 exit",
         ),
     ];
-    same_with_and_without("agent-program", scripts, |pane| {
+    same_as_without("agent-program", WITH_JOBS, scripts, |pane| {
         pane.tick();
         pane.signal("go");
         pane.starts("agent");
@@ -897,7 +993,7 @@ spawn breakaway command",
 run node",
         ),
     ];
-    same_with_and_without("agent-real-node", scripts, |pane| {
+    same_as_without("agent-real-node", WITH_JOBS, scripts, |pane| {
         put(&pane.dir, "node.js", PROGRAM);
         let program = pane.dir.join("node.js");
         put(
@@ -935,8 +1031,8 @@ run node",
 /// shell is put in a job.
 #[test]
 fn a_run_stopped_midway_harms_nothing() {
-    let play = |name: &str, plugin, left: Option<Left>| {
-        let mut pane = Pane::start(name, plugin, NODE);
+    let play = |name: &str, mode, left: Option<Left>| {
+        let mut pane = Pane::start(name, mode, NODE);
         node(&mut pane, |pane, running| {
             let Some(left) = left else {
                 return;
@@ -946,7 +1042,7 @@ fn a_run_stopped_midway_harms_nothing() {
                 // A job counts all the CPU its shell used before joining:
                 // read before, it would add it at once.
                 assert_eq!(
-                    reading(&pane.shell, false).is_some(),
+                    reading(&pane.shell, mode, false).is_some(),
                     left == Left::ShellInOuter
                 );
                 return;
@@ -972,21 +1068,23 @@ fn a_run_stopped_midway_harms_nothing() {
         }
         std::mem::take(&mut pane.trace)
     };
-    let alone = play("stopped", Plugin::Off, None);
-    for left in [Left::JobsOnly, Left::ShellInOuter] {
-        let name = format!("stopped-{left:?}");
-        assert_eq!(
-            alone,
-            play(&name, Plugin::On, Some(left)),
-            "jobs laissés {left:?}"
-        );
+    let alone = play("stopped", Jobs::Off, None);
+    for &mode in WITH_JOBS {
+        for left in [Left::JobsOnly, Left::ShellInOuter] {
+            let name = format!("stopped-{mode:?}-{left:?}");
+            assert_eq!(
+                alone,
+                play(&name, mode, Some(left)),
+                "jobs laissés {left:?}, {mode:?}"
+            );
+        }
     }
 }
 
 #[test]
 fn a_shell_in_a_job_of_its_own_gets_none_and_its_job_does_the_same() {
     let scripts = &[("shell", "wait go\nspawn plain inside")];
-    same_with_and_without("foreign", scripts, |pane| {
+    same_as_without("foreign", WITH_JOBS, scripts, |pane| {
         // As a program that starts Herdr in a job of its own would.
         let foreign = Job::create(None, sys::LIBUV);
         foreign.assign(pane.process("shell").raw()).unwrap();
@@ -1012,7 +1110,7 @@ fn a_shell_gone_into_a_job_of_its_own_does_not_join_the_jobs_left_for_it() {
         "wait go
 spawn plain inside",
     )];
-    same_with_and_without("foreign-later", scripts, |pane| {
+    same_as_without("foreign-later", WITH_JOBS, scripts, |pane| {
         pane.leave(Left::JobsOnly);
         let foreign = Job::create(None, sys::LIBUV);
         foreign.assign(pane.process("shell").raw()).unwrap();
@@ -1032,24 +1130,26 @@ fn the_cpu_of_an_ended_process_is_counted_once() {
         ("shell", "wait go\nspawn plain builder"),
         ("builder", "wait b1\nburn 500\nexit"),
     ];
-    let mut pane = Pane::start("cpu", Plugin::On, scripts);
-    // As `herdr-sidebar show`: it reads the jobs, and gives none.
-    assert!(reading(&pane.shell, false).is_none());
-    assert!(!pane.has_jobs(), "des jobs donnés par une lecture");
-    pane.tick();
-    let before = pane.tick().unwrap().cpu_ms;
-    pane.signal("go");
-    pane.starts("builder");
-    pane.signal("b1");
-    pane.ends("builder");
-    let after = pane.tick().unwrap().cpu_ms;
-    assert!(
-        after.saturating_sub(before) >= 200,
-        "CPU du processus terminé non compté : {before} puis {after} ms"
-    );
-    let later = pane.tick().unwrap().cpu_ms;
-    assert!(
-        later.saturating_sub(after) < 200,
-        "CPU compté deux fois : {after} puis {later} ms"
-    );
+    for &mode in WITH_JOBS {
+        let mut pane = Pane::start("cpu", mode, scripts);
+        // As `herdr-sidebar show`: it reads the jobs, and gives none.
+        assert!(reading(&pane.shell, mode, false).is_none());
+        assert!(!pane.has_jobs(), "des jobs donnés par une lecture");
+        pane.tick();
+        let before = pane.tick().unwrap().cpu_ms;
+        pane.signal("go");
+        pane.starts("builder");
+        pane.signal("b1");
+        pane.ends("builder");
+        let after = pane.tick().unwrap().cpu_ms;
+        assert!(
+            after.saturating_sub(before) >= 200,
+            "{mode:?}, CPU du processus terminé non compté : {before} puis {after} ms"
+        );
+        let later = pane.tick().unwrap().cpu_ms;
+        assert!(
+            later.saturating_sub(after) < 200,
+            "{mode:?}, CPU compté deux fois : {after} puis {later} ms"
+        );
+    }
 }

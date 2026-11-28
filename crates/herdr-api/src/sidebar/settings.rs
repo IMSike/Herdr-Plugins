@@ -16,6 +16,28 @@ use serde::{Deserialize, Serialize};
 /// default.
 pub const TEMPLATE: &str = include_str!("../../../../sidebar/templates/sidebar.toml");
 
+/// Whether a pane's shell is put in Windows job objects, which keep in the
+/// pane's figures the processes whose parent ended and the CPU of those
+/// that ended (ADR 0014).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Jobs {
+    /// No job: a pane's figures are those of its process tree.
+    #[default]
+    Off,
+    /// Jobs a process may leave: none fails to start for them, and one
+    /// started outside its job is counted as without jobs.
+    Safe,
+    /// Jobs that count that process too; it can then no longer start a
+    /// process outside its own job.
+    Full,
+}
+
+impl Jobs {
+    /// Every value, in the order the settings screen shows them.
+    pub const ALL: [Self; 3] = [Self::Off, Self::Safe, Self::Full];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -46,10 +68,9 @@ pub struct Settings {
     pub machine_cpu_levels: Thresholds,
     /// Thresholds of the machine's memory in use (percent of its memory).
     pub machine_memory_levels: Thresholds,
-    /// Puts each pane in Windows job objects, which keep in its figures
-    /// the processes whose parent ended; off by default, for the rare
-    /// program it could stop from starting a process (ADR 0014).
-    pub jobs: bool,
+    /// The panes' Windows job objects; off by default: entering a job is
+    /// for good, and `full` can stop a program from starting a process.
+    pub jobs: Jobs,
 }
 
 impl Default for Settings {
@@ -69,7 +90,7 @@ impl Default for Settings {
             memory_levels: MEMORY_LEVELS,
             machine_cpu_levels: MACHINE_CPU_LEVELS,
             machine_memory_levels: MACHINE_MEMORY_LEVELS,
-            jobs: false,
+            jobs: Jobs::Off,
         }
     }
 }
@@ -192,6 +213,8 @@ cpu_levels = [5, 20.5, 60]
         assert_eq!(colored.cpu_levels, [5.0, 20.5, 60.0]);
         assert!(Settings::parse("cpu_levels = [50, 25, 10]").is_err());
         assert!(Settings::parse("memory_unit = \"Gb\"").is_err());
+        assert_eq!(Settings::parse("jobs = \"safe\"").unwrap().jobs, Jobs::Safe);
+        assert!(Settings::parse("jobs = true").is_err());
     }
 
     #[test]

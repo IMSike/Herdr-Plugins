@@ -5,12 +5,21 @@
 //! out: a job of their own, if they keep one for their children, must go
 //! on doing what it did.
 //!
-//! Two jobs per pane: the outer one, which counts, lets no process leave;
-//! the inner one, nested in it, which the shell and what it starts are in,
-//! lets them. A program that starts a process outside its job (Claude Code
-//! does, for its commands) then leaves the inner job and stays in the outer
-//! one: it starts, and it is counted. In the outer job only, that process
-//! cannot do the same in turn.
+//! Two jobs per pane: the outer one, which counts, and the inner one,
+//! nested in it, which the shell and what it starts are in, and which lets
+//! them leave it. The setting only says whether the outer one does too.
+//!
+//! `jobs = "full"`: it does not. A program that starts a process outside
+//! its job (Claude Code does, for its commands) then leaves the inner job
+//! and stays in the outer one: it starts, and it is counted. In the outer
+//! job only, that process cannot do the same in turn.
+//!
+//! `jobs = "safe"`: it does. That process leaves both jobs: nothing fails
+//! to start, and it is counted through the pane's tree only, as without
+//! jobs.
+//!
+//! The setting is applied at each `tick`, to the jobs a pane already has
+//! too; `"off"` sets them as `"safe"` does, and no longer reads them.
 //!
 //! The shell is the only process ever put in a job, once: every other one
 //! is where Windows put it when it started.
@@ -22,7 +31,8 @@
 #[cfg(any(windows, test))]
 use std::path::Path;
 
-#[cfg(any(windows, test))]
+use herdr_api::sidebar::Jobs;
+
 use crate::usage::Shell;
 
 /// What a pane's outer job counted, when the run read it.
@@ -72,22 +82,29 @@ use windows::PaneJobs;
 #[cfg(windows)]
 pub use windows::start_time;
 
-/// What the outer job of the pane whose shell is `shell` counted. When
-/// `give`, a pane without jobs gets them first, and its shell is put in
-/// them; otherwise nothing is changed. `None` without jobs: elsewhere than
-/// on Windows, and for the panes that get none (see `PaneJobs::give`).
+/// What the outer job of the pane whose shell is `shell` counted, with
+/// the setting `mode`. When `give`, the pane's jobs are first made what
+/// `mode` asks: given, with its shell put in them, and set, or, with
+/// `Jobs::Off`, those it has set to let their processes leave; otherwise
+/// nothing is changed. `None` without jobs to count: with `Jobs::Off`,
+/// elsewhere than on Windows, and for the panes that get none (see
+/// `PaneJobs::give`).
 #[cfg(windows)]
-pub fn reading(shell: &Shell, give: bool) -> Option<JobReading> {
-    let jobs = if give {
-        PaneJobs::give(shell)
-    } else {
-        PaneJobs::open(shell)
+pub fn reading(shell: &Shell, mode: Jobs, give: bool) -> Option<JobReading> {
+    let jobs = match (mode, give) {
+        (Jobs::Off, true) => {
+            windows::release(shell);
+            None
+        }
+        (Jobs::Off, false) => None,
+        (_, true) => PaneJobs::give(shell, mode == Jobs::Full),
+        (_, false) => PaneJobs::open(shell),
     };
     jobs?.read()
 }
 
 #[cfg(not(windows))]
-pub fn reading(_shell: &crate::usage::Shell, _give: bool) -> Option<JobReading> {
+pub fn reading(_shell: &Shell, _mode: Jobs, _give: bool) -> Option<JobReading> {
     None
 }
 
@@ -152,6 +169,7 @@ mod windows {
         fn SetLastError(code: u32);
     }
 
+    const JOB_OBJECT_SET_ATTRIBUTES: u32 = 0x0002;
     const JOB_OBJECT_QUERY: u32 = 0x0004;
     const PROCESS_TERMINATE: u32 = 0x0001;
     const PROCESS_DUP_HANDLE: u32 = 0x0040;
@@ -296,10 +314,10 @@ mod windows {
     }
 
     impl Job {
-        fn open(name: &str) -> Option<Self> {
+        fn open(name: &str, access: u32) -> Option<Self> {
             let wide = wide(name);
             // SAFETY: a NUL-terminated name.
-            let handle = unsafe { OpenJobObjectW(JOB_OBJECT_QUERY, 0, wide.as_ptr()) };
+            let handle = unsafe { OpenJobObjectW(access, 0, wide.as_ptr()) };
             Some(Self {
                 name: name.to_string(),
                 handle: Owned::new(handle)?,
@@ -307,9 +325,8 @@ mod windows {
         }
 
         /// Creates the job `name`, held by `holder` (see `hold_in`), or opens
-        /// it when it exists: the run that created it set it, and had it held.
-        /// A new one lets its processes leave it when `breakaway`.
-        fn create(name: &str, breakaway: bool, holder: &Owned) -> Result<Self, String> {
+        /// it when it exists: the run that created it had it held.
+        fn create(name: &str, holder: &Owned) -> Result<Self, String> {
             let wide = wide(name);
             // SAFETY: no pointer; then default security, a NUL-terminated
             // name. Cleared first: only an existing job sets the error.
@@ -320,22 +337,6 @@ mod windows {
             let existed = last_error() == ERROR_ALREADY_EXISTS;
             let handle = Owned::new(handle)
                 .ok_or_else(|| format!("job {name} : erreur {}", last_error()))?;
-            if breakaway && !existed {
-                let mut info = ExtendedLimitInformation::default();
-                info.basic.limit_flags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
-                // SAFETY: a structure of the size given, for its class.
-                let done = unsafe {
-                    SetInformationJobObject(
-                        handle.0,
-                        EXTENDED_LIMIT_INFORMATION,
-                        (&raw mut info).cast(),
-                        size_of::<ExtendedLimitInformation>() as u32,
-                    )
-                };
-                if done == 0 {
-                    return Err(format!("job {name} : limites, erreur {}", last_error()));
-                }
-            }
             let job = Self {
                 name: name.to_string(),
                 handle,
@@ -345,6 +346,32 @@ mod windows {
                 job.hold_in(holder)?;
             }
             Ok(job)
+        }
+
+        /// Lets the job's processes start one outside it, or no longer:
+        /// the job's only limit, which applies at once to those in it.
+        fn let_leave(&self, leave: bool) -> Result<(), String> {
+            let mut info = ExtendedLimitInformation::default();
+            if leave {
+                info.basic.limit_flags = JOB_OBJECT_LIMIT_BREAKAWAY_OK;
+            }
+            // SAFETY: a structure of the size given, for its class.
+            let done = unsafe {
+                SetInformationJobObject(
+                    self.handle.0,
+                    EXTENDED_LIMIT_INFORMATION,
+                    (&raw mut info).cast(),
+                    size_of::<ExtendedLimitInformation>() as u32,
+                )
+            };
+            if done == 0 {
+                return Err(format!(
+                    "job {} : limites, erreur {}",
+                    self.name,
+                    last_error()
+                ));
+            }
+            Ok(())
         }
 
         /// Whether the process is in this job.
@@ -456,7 +483,7 @@ mod windows {
         /// read; `None` too once its shell ended.
         pub fn open(shell: &Shell) -> Option<Self> {
             // The job first: a pane may have none.
-            let outer = Job::open(&outer_name(shell))?;
+            let outer = Job::open(&outer_name(shell), JOB_OBJECT_QUERY)?;
             Some(Self {
                 shell: open_shell(shell, SHELL_READ)?,
                 outer,
@@ -464,37 +491,43 @@ mod windows {
         }
 
         /// The pane's outer job, the pane given its jobs first when it has
-        /// none, and its shell put in those it is not in (a run may have
-        /// stopped before). `None` when that fails, which is logged, when
-        /// the shell cannot be changed (ended, elevated), and for a shell
-        /// that gets no jobs:
+        /// none, its shell put in those it is not in (a run may have stopped
+        /// before), and the outer one set to keep its processes when
+        /// `full`, to let them leave otherwise. `None` when that fails,
+        /// which is logged, when the shell cannot be changed (ended,
+        /// elevated), and for a shell that gets no jobs:
         /// - one already in a job (Herdr started by a program that puts its
         ///   processes in one): nested in it, the pane's jobs would change
         ///   what it does to them;
         /// - an MSYS2 or Cygwin one (Git Bash): it starts each program
         ///   outside its job when the job lets it, so that every one would
-        ///   run in the outer job only.
-        pub fn give(shell: &Shell) -> Option<Self> {
+        ///   leave the pane's jobs, or run in the outer one only.
+        pub fn give(shell: &Shell, full: bool) -> Option<Self> {
             let process = open_shell(shell, SHELL_CHANGE)?;
             // In the outer job, the shell is in the pane's jobs, or a run
             // stopped before the inner one: the only job it may be in.
-            let joined = Job::open(&outer_name(shell)).is_some_and(|job| job.holds(&process));
+            let joined = Job::open(&outer_name(shell), JOB_OBJECT_QUERY)
+                .is_some_and(|job| job.holds(&process));
             if !joined && (in_a_job(&process) || program(&process).is_some_and(|exe| is_msys(&exe)))
             {
                 return None;
             }
-            Self::join(shell, process)
+            Self::join(shell, process, full)
                 .inspect_err(|e| eprintln!("herdr-sidebar : {e}"))
                 .ok()
         }
 
-        /// Makes the jobs that are not there yet, and puts the shell in
-        /// those it is not in.
-        fn join(shell: &Shell, process: Owned) -> Result<Self, String> {
+        /// Makes the jobs that are not there yet, sets them, and puts the
+        /// shell in those it is not in.
+        fn join(shell: &Shell, process: Owned, full: bool) -> Result<Self, String> {
             // Held before the shell joins: a job it is in but that nobody
-            // holds could not be found by name again.
-            let outer = Job::create(&outer_name(shell), false, &process)?;
-            let inner = Job::create(&inner_name(shell), true, &process)?;
+            // holds could not be found by name again. Set before too, and
+            // at each run: the setting may have changed, and a run may have
+            // stopped between making a job and setting it.
+            let outer = Job::create(&outer_name(shell), &process)?;
+            outer.let_leave(!full)?;
+            let inner = Job::create(&inner_name(shell), &process)?;
+            inner.let_leave(true)?;
             // The outer job first: the inner one, empty, then nests in it.
             // No other process is ever put in them: empty, a job nests in
             // the job of the first process put in it, whose limits would
@@ -517,6 +550,17 @@ mod windows {
         /// used before, which a reading saved earlier would add at once.
         pub fn read(&self) -> Option<JobReading> {
             self.outer.holds(&self.shell).then(|| self.outer.read())?
+        }
+    }
+
+    /// With `jobs = "off"`, the outer job a pane may have from an earlier
+    /// setting lets its processes leave it: what `"full"` kept them from
+    /// stops now, not when the pane closes. Most panes have no job, and
+    /// nothing is done. A failure is not logged: the next `tick` tries
+    /// again.
+    pub fn release(shell: &Shell) {
+        if let Some(outer) = Job::open(&outer_name(shell), JOB_OBJECT_SET_ATTRIBUTES) {
+            let _ = outer.let_leave(true);
         }
     }
 

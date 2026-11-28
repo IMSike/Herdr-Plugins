@@ -33,7 +33,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sysinfo::{MemoryRefreshKind, ProcessRefreshKind, ProcessesToUpdate, System};
 
-use herdr_api::sidebar::{Settings, Totals};
+use herdr_api::sidebar::{Jobs, Settings, Totals};
 use herdr_api::{Lock, request, request_field, unix_millis};
 use snapshot::{Pane, Snapshot};
 use usage::{JobsPart, Proc, Sample, Shell, Table, Usage, cpu_share};
@@ -266,13 +266,9 @@ fn tick(mode: Mode) -> Result<(), String> {
         let on_time = !late();
         let shell = shell_of(pane, known, &table, on_time)?;
         let tree = table.tree_pids(shell.pid);
-        // With `jobs = false`, a pane's figures are its tree's alone, and
-        // the jobs it may have are left as they are. Only a `tick` on time
-        // gives a pane its jobs: `show` reads those it has.
-        let reading = settings
-            .jobs
-            .then(|| jobs::reading(&shell, mode == Mode::Tick && on_time))
-            .flatten();
+        // Only a `tick` on time gives a pane its jobs, or sets those it
+        // has as the setting asks: `show` reads them.
+        let reading = jobs::reading(&shell, settings.jobs, mode == Mode::Tick && on_time);
         let part = table.jobs_part(reading.as_slice());
         let usage = table.usage_of(&tree, shell.pid, &part);
         if let Some(reading) = reading {
@@ -425,7 +421,8 @@ fn enroll() -> Result<(), String> {
     }
     herdr_api::set_deadline(Instant::now() + RUN_DEADLINE);
     let state_dir = herdr_api::state_dir()?;
-    if !load_settings(&state_dir).jobs {
+    let jobs = load_settings(&state_dir).jobs;
+    if jobs == Jobs::Off {
         return Ok(());
     }
     // Without its pane or its shell yet, the next `tick` gives the jobs.
@@ -447,7 +444,7 @@ fn enroll() -> Result<(), String> {
         start_time,
     };
     // Its failures are logged; the next `tick` tries again.
-    jobs::reading(&shell, true);
+    jobs::reading(&shell, jobs, true);
     Ok(())
 }
 

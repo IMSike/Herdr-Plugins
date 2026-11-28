@@ -41,11 +41,14 @@
 # machine_cpu_levels = [50, 70, 90]
 # machine_memory_levels = [60, 75, 90]
 
-# Windows : met chaque pane dans des jobs, qui gardent dans ses chiffres les processus dont le
-# parent s'est terminé (tâches de fond des agents) et le CPU des processus déjà terminés.
-# Attention : sous une commande qu'un agent lance hors de son job (Claude Code le fait), un
-# programme qui exige de quitter le sien pour lancer un processus échoue (« Accès refusé »).
-# Cas rare, qui ne devrait pas se présenter en usage normal. Sans effet sur les processus déjà
-# lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par exemple), ni sur les
-# panes dont le shell est Git Bash (MSYS2).
-# jobs = false
+# Windows : met le shell de chaque pane dans des jobs, pour de bon, qui gardent dans ses
+# chiffres les processus dont le parent s'est terminé (tâches de fond des agents) et le CPU
+# des processus déjà terminés. "off", "safe" ou "full".
+# "safe" : aucun programme n'est gêné, mais ce qu'un programme lance hors de son job n'est
+# pas compté, dont les commandes de Claude Code.
+# "full" : ces commandes sont comptées aussi. Attention : sous l'une d'elles, un programme
+# qui exige de quitter son job pour lancer un processus échoue (« Accès refusé »). Cas rare,
+# qui ne devrait pas se présenter en usage normal ; revenir à "safe" ou "off" le lève.
+# Sans effet sur les processus déjà lancés quand le réglage est activé (l'agent d'un pane
+# déjà ouvert, par exemple), ni sur les panes dont le shell est Git Bash (MSYS2).
+# jobs = "off"
