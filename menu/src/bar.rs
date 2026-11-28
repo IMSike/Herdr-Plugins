@@ -25,7 +25,7 @@ use crossterm::terminal;
 use geometry::{Layout, ratio_change};
 use herdr_api::Taken;
 use registry::{Bars, forget_tab_locks, lock_tab};
-use serde_json::{Value, json};
+use serde_json::json;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -112,7 +112,7 @@ pub fn toggle(context: &Context) -> Result<bool, String> {
 /// `pane.created`: a new explorer gets its bar, once the explorer has taken
 /// its place (it moves itself to the left side of the tab).
 pub fn on_pane_created() -> Result<(), String> {
-    let Some(explorer) = event_pane() else {
+    let Some(explorer) = herdr_api::event_pane::<Pane>() else {
         return Ok(());
     };
     if !label_is(&explorer, EXPLORER) || !settled(&explorer.pane_id) {
@@ -140,7 +140,8 @@ pub fn on_pane_created() -> Result<(), String> {
 
 /// `pane.closed`: the bars of the workspace that lost their place close at once.
 pub fn on_pane_closed() -> Result<(), String> {
-    let Some(workspace) = event_data().and_then(|d| d["workspace_id"].as_str().map(str::to_string))
+    let Some(workspace) =
+        herdr_api::event_data().and_then(|d| d["workspace_id"].as_str().map(str::to_string))
     else {
         return Ok(());
     };
@@ -186,19 +187,6 @@ fn close_dead_bars() -> Result<(), String> {
         known.forget(&bar.pane_id);
     }
     Ok(())
-}
-
-/// `data` of `HERDR_PLUGIN_EVENT_JSON`.
-fn event_data() -> Option<Value> {
-    let json = std::env::var(herdr_api::env::EVENT_JSON).ok()?;
-    let event: Value = serde_json::from_str(&json).ok()?;
-    Some(event.get("data").cloned().unwrap_or(event))
-}
-
-fn event_pane() -> Option<Pane> {
-    let data = event_data()?;
-    let pane = data.get("pane").cloned().unwrap_or(data);
-    serde_json::from_value(pane).ok()
 }
 
 /// Waits until the pane stops moving: the explorer swaps and resizes itself

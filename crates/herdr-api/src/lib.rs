@@ -42,6 +42,20 @@ pub struct Process {
     pub name: String,
 }
 
+/// `data` of the event a hook's command runs for (`HERDR_PLUGIN_EVENT_JSON`),
+/// or the event itself when it has none.
+pub fn event_data() -> Option<serde_json::Value> {
+    let json = std::env::var(env::EVENT_JSON).ok()?;
+    let event: serde_json::Value = serde_json::from_str(&json).ok()?;
+    Some(event.get("data").cloned().unwrap_or(event))
+}
+
+/// The pane of that event: `data.pane`, or `data` itself.
+pub fn event_pane<T: DeserializeOwned>() -> Option<T> {
+    let data = event_data()?;
+    serde_json::from_value(data.get("pane").cloned().unwrap_or(data)).ok()
+}
+
 /// Asks Herdr about the processes of a pane.
 pub fn process_info(pane_id: &str) -> Result<ProcessInfo, Error> {
     request_field(
