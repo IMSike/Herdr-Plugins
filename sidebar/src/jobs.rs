@@ -681,6 +681,10 @@ mod other {
     }
 }
 
+/// Real process trees, with the jobs and without.
+#[cfg(all(windows, test))]
+mod scenarios;
+
 #[cfg(test)]
 mod tests {
     use super::*;
