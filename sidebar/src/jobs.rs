@@ -24,6 +24,9 @@
 //! The shell is the only process ever put in a job, once: every other one
 //! is where Windows put it when it started.
 //!
+//! A job of a pane's name that its shell is not in is never used: any
+//! program may have made it first, and would hold what is put in it.
+//!
 //! The jobs are named after the shell, and their handles copied into the
 //! shell, which keeps them, and their names, as long as it runs: the next
 //! run opens them by name. Elsewhere than on Windows, there are none.
@@ -324,9 +327,14 @@ mod windows {
             })
         }
 
-        /// Creates the job `name`, held by `holder` (see `hold_in`), or opens
-        /// it when it exists: the run that created it had it held.
-        fn create(name: &str, holder: &Owned) -> Result<Self, String> {
+        /// The job `name` of the pane whose shell is `shell`: made now, and
+        /// held by the shell (see `hold_in`), or the one the shell is in
+        /// already. `None` for a job of that name the shell is not in: the
+        /// names can be guessed, and another program that made it first
+        /// would hold what the pane runs, to end it or limit it. A run
+        /// stopped between making a job and putting the shell in it leaves
+        /// such a job too, which is not used either.
+        fn of_pane(name: &str, shell: &Owned) -> Result<Option<Self>, String> {
             let wide = wide(name);
             // SAFETY: no pointer; then default security, a NUL-terminated
             // name. Cleared first: only an existing job sets the error.
@@ -341,11 +349,12 @@ mod windows {
                 name: name.to_string(),
                 handle,
             };
-            // Held once: each copy stays in the holder as long as it runs.
-            if !existed {
-                job.hold_in(holder)?;
+            if existed {
+                return Ok(job.holds(shell).then_some(job));
             }
-            Ok(job)
+            // Held once: each copy stays in the shell as long as it runs.
+            job.hold_in(shell)?;
+            Ok(Some(job))
         }
 
         /// Lets the job's processes start one outside it, or no longer:
@@ -491,11 +500,11 @@ mod windows {
         }
 
         /// The pane's outer job, the pane given its jobs first when it has
-        /// none, its shell put in those it is not in (a run may have stopped
-        /// before), and the outer one set to keep its processes when
-        /// `full`, to let them leave otherwise. `None` when that fails,
-        /// which is logged, when the shell cannot be changed (ended,
-        /// elevated), and for a shell that gets no jobs:
+        /// none, and the outer one set to keep its processes when `full`,
+        /// to let them leave otherwise. `None` when that fails, which is
+        /// logged, when the shell cannot be changed (ended, elevated), when
+        /// a job of the outer one's name is not the pane's (see
+        /// `Job::of_pane`), and for a shell that gets no jobs:
         /// - one already in a job (Herdr started by a program that puts its
         ///   processes in one): nested in it, the pane's jobs would change
         ///   what it does to them;
@@ -514,35 +523,42 @@ mod windows {
             }
             Self::join(shell, process, full)
                 .inspect_err(|e| eprintln!("herdr-sidebar : {e}"))
-                .ok()
+                .ok()?
         }
 
         /// Makes the jobs that are not there yet, sets them, and puts the
-        /// shell in those it is not in.
-        fn join(shell: &Shell, process: Owned, full: bool) -> Result<Self, String> {
+        /// shell in those it is not in; `None` when the outer one is not
+        /// the pane's.
+        fn join(shell: &Shell, process: Owned, full: bool) -> Result<Option<Self>, String> {
             // Held before the shell joins: a job it is in but that nobody
             // holds could not be found by name again. Set before too, and
             // at each run: the setting may have changed, and a run may have
             // stopped between making a job and setting it.
-            let outer = Job::create(&outer_name(shell), &process)?;
-            outer.let_leave(!full)?;
-            let inner = Job::create(&inner_name(shell), &process)?;
-            inner.let_leave(true)?;
+            let Some(outer) = Job::of_pane(&outer_name(shell), &process)? else {
+                return Ok(None);
+            };
+            let inner = Job::of_pane(&inner_name(shell), &process)?;
+            // Without an inner job to leave, no process could start one
+            // outside its job if the outer one kept them.
+            outer.let_leave(!full || inner.is_none())?;
+            if let Some(inner) = &inner {
+                inner.let_leave(true)?;
+            }
             // The outer job first: the inner one, empty, then nests in it.
             // No other process is ever put in them: empty, a job nests in
             // the job of the first process put in it, whose limits would
             // then apply to the pane's (a Node's job ends its processes
             // with it).
-            for job in [&outer, &inner] {
+            for job in [Some(&outer), inner.as_ref()].into_iter().flatten() {
                 if !job.holds(&process) {
                     job.assign(&process)
                         .map_err(|e| format!("shell {} hors du job : erreur {e}", shell.pid))?;
                 }
             }
-            Ok(Self {
+            Ok(Some(Self {
                 shell: process,
                 outer,
-            })
+            }))
         }
 
         /// What the outer job counted, if it could be read and the shell

@@ -326,12 +326,14 @@ fn until<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
     }
 }
 
-/// What an earlier run left of a pane's jobs.
+/// Jobs of a pane's names that the plugin's run finds there.
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Left {
-    /// Both jobs made, the shell in neither.
+    /// Both jobs, the shell in neither: left by a run stopped there, or
+    /// made first by another program, which the plugin cannot tell apart.
+    /// Closed, they end what is in them, as another program's could.
     JobsOnly,
-    /// The shell in the outer job only.
+    /// The shell in the outer job only, as a run stopped there leaves it.
     ShellInOuter,
 }
 
@@ -490,15 +492,16 @@ impl Pane {
         self.process(label).kill();
     }
 
-    /// Leaves the pane's jobs as a run stopped midway would.
+    /// Makes jobs of the pane's names before the plugin's run.
     fn leave(&mut self, state: Left) {
-        let limits = match self.mode {
-            Jobs::Off => return,
-            Jobs::Safe => sys::BREAKAWAY_OK,
-            Jobs::Full => 0,
+        let (outer, inner) = match (state, self.mode) {
+            (_, Jobs::Off) => return,
+            (Left::JobsOnly, _) => (sys::LIBUV, sys::LIBUV),
+            (Left::ShellInOuter, Jobs::Safe) => (sys::BREAKAWAY_OK, sys::BREAKAWAY_OK),
+            (Left::ShellInOuter, Jobs::Full) => (0, sys::BREAKAWAY_OK),
         };
-        let outer = Job::create(Some(&outer_name(&self.shell)), limits);
-        let inner = Job::create(Some(&inner_name(&self.shell)), sys::BREAKAWAY_OK);
+        let outer = Job::create(Some(&outer_name(&self.shell)), outer);
+        let inner = Job::create(Some(&inner_name(&self.shell)), inner);
         if state == Left::ShellInOuter {
             outer.assign(self.process("shell").raw()).unwrap();
         }
@@ -642,19 +645,53 @@ fn an_agent_s_commands_start_and_are_counted_their_parents_gone_or_not() {
     });
 }
 
-/// Jobs a run made and stopped before the shell joined them: the next run
-/// puts it in the outer one first, so that what leaves the inner one is
-/// still counted.
+/// Jobs of the pane's names that its shell is not in may be another
+/// program's, made first to hold what the pane runs: the pane gets no jobs,
+/// and nothing of it is put in those.
 #[test]
-fn jobs_left_without_their_shell_count_what_leaves_the_inner_one() {
-    let mut pane = Pane::start("left-agent", Jobs::Full, AGENT);
-    pane.leave(Left::JobsOnly);
-    pane.tick();
-    pane.signal("go");
-    pane.starts("agent");
-    pane.signal("a1");
-    assert!(pane.starts("command"));
-    pane.counts(&["shell", "agent", "command"]);
+fn jobs_the_shell_is_not_in_are_not_the_pane_s() {
+    same_as_without("not-its-own", WITH_JOBS, AGENT, |pane| {
+        pane.leave(Left::JobsOnly);
+        assert!(pane.tick().is_none());
+        pane.signal("go");
+        pane.starts("agent");
+        pane.signal("a1");
+        pane.starts("command");
+        assert!(pane.tick().is_none());
+        for label in ["shell", "agent", "command"] {
+            assert!(!pane.process(label).in_a_job(), "{label} est dans un job");
+        }
+        // Closed by who made them, those jobs end what is in them.
+        pane.left.clear();
+        pane.survives("shell");
+        pane.survives("agent");
+    });
+}
+
+/// An inner job the shell is not in is not the pane's either: with the
+/// outer one alone, which then lets its processes leave whatever the
+/// setting, no start fails.
+#[test]
+fn without_an_inner_job_of_its_own_the_outer_one_lets_its_processes_leave() {
+    same_as_without("no-inner", WITH_JOBS, LEAVERS, |pane| {
+        pane.leave(Left::ShellInOuter);
+        pane.tick();
+        pane.signal("go");
+        pane.starts("agent");
+        pane.signal("a1");
+        assert!(pane.starts("command"));
+        pane.signal("c1");
+        assert!(pane.starts("server"));
+        pane.tick();
+        pane.signal("c2");
+        assert!(pane.starts("second"));
+        pane.signal("c3");
+        assert!(pane.starts("third"));
+        pane.counts(&["shell", "agent"]);
+        if pane.mode != Jobs::Off {
+            assert!(!pane.in_inner("shell"));
+        }
+    });
 }
 
 /// An agent whose command starts processes outside its job in turn.
@@ -1026,9 +1063,8 @@ run node",
     });
 }
 
-/// A run stopped midway left the pane's jobs half given: the next one ends
-/// what it began, no process of the pane ends for it, and none but the
-/// shell is put in a job.
+/// A run stopped midway left the pane's jobs half given: no process of the
+/// pane ends for it, and the next run puts none in a job.
 #[test]
 fn a_run_stopped_midway_harms_nothing() {
     let play = |name: &str, mode, left: Option<Left>| {
@@ -1049,20 +1085,20 @@ fn a_run_stopped_midway_harms_nothing() {
             }
             pane.tick();
             for label in ["shell", "node", "child"] {
-                assert_eq!(
-                    pane.in_inner(label),
-                    label == "shell",
-                    "{label} et le job interne ({left:?})"
+                assert!(
+                    !pane.in_inner(label),
+                    "{label} mis dans le job interne ({left:?})"
                 );
             }
         });
         match left {
             // Started under a shell already in the outer job.
             Some(Left::ShellInOuter) => pane.counts(&["shell", "grandchild"]),
-            // The Node ran before its shell joined: its processes stay out.
+            // Jobs the shell was not in: the pane has none.
             Some(Left::JobsOnly) => {
-                pane.counts(&["shell"]);
-                assert!(!pane.in_outer("grandchild"));
+                for label in ["shell", "grandchild"] {
+                    assert!(!pane.process(label).in_a_job(), "{label} est dans un job");
+                }
             }
             None => {}
         }
