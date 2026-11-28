@@ -500,11 +500,12 @@ mod windows {
         }
 
         /// The pane's outer job, the pane given its jobs first when it has
-        /// none, and the outer one set to keep its processes when `full`,
-        /// to let them leave otherwise. `None` when that fails, which is
-        /// logged, when the shell cannot be changed (ended, elevated), when
-        /// a job of the outer one's name is not the pane's (see
-        /// `Job::of_pane`), and for a shell that gets no jobs:
+        /// none, and the outer one set to keep its processes when `full`
+        /// and the shell is in the inner one, to let them leave otherwise.
+        /// `None` when that fails, which is logged, when the shell cannot be
+        /// changed (ended, elevated), when a job of the outer one's name is
+        /// not the pane's (see `Job::of_pane`), and for a shell that gets
+        /// no jobs:
         /// - one already in a job (Herdr started by a program that puts its
         ///   processes in one): nested in it, the pane's jobs would change
         ///   what it does to them;
