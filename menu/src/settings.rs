@@ -169,6 +169,7 @@ enum Item {
     Declined,
     Ttl,
     Shells,
+    Jobs,
     TabBar,
     Colors,
     Levels(Levels),
@@ -198,6 +199,7 @@ impl Item {
             Self::Declined => "\u{F0431} Reproposer les plugins refusés",
             Self::Ttl => "Durée de vie d'une valeur",
             Self::Shells => "Shells",
+            Self::Jobs => "Compter les processus détachés",
             Self::TabBar => "Barre d'onglets",
             Self::Colors => "Couleurs",
             Self::Levels(Levels::Cpu) => "Seuils CPU (Herdr)",
@@ -413,11 +415,17 @@ impl State {
                     rows.extend(Levels::ALL.map(|l| Row::Item(Item::Levels(l))));
                 }
             }
-            Tab::Sidebar => rows.extend([
-                Row::Header(Section::Measures),
-                Row::Item(Item::Ttl),
-                Row::Item(Item::Shells),
-            ]),
+            Tab::Sidebar => {
+                rows.extend([
+                    Row::Header(Section::Measures),
+                    Row::Item(Item::Ttl),
+                    Row::Item(Item::Shells),
+                ]);
+                // Job objects are Windows' own.
+                if cfg!(windows) {
+                    rows.push(Row::Item(Item::Jobs));
+                }
+            }
             Tab::Links => {
                 rows.extend([
                     Row::Header(Section::Links),
@@ -564,6 +572,7 @@ impl State {
             Item::CheckUpdates => yes_no(self.menu.check_updates),
             Item::Ttl => Shown::Number(format!("{} s", sidebar.map_or(0, |s| s.ttl_seconds))),
             Item::Shells => Shown::List(sidebar.map_or_else(Vec::new, |s| s.shells.clone())),
+            Item::Jobs => yes_no(sidebar.is_some_and(|s| s.jobs)),
             Item::TabBar => yes_no(sidebar.is_some_and(|s| s.tab_bar)),
             Item::Colors => yes_no(sidebar.is_some_and(|s| s.colors)),
             Item::Levels(which) => Shown::Levels(
@@ -656,6 +665,11 @@ impl State {
             Item::Shells => (
                 "Les noms de programmes que la sidebar compte comme des shells sous un agent (sans .exe, majuscules ou non) : un shell sous un agent signale qu'il est au travail.",
                 "shells",
+                side.into(),
+            ),
+            Item::Jobs => (
+                "Compte aussi les processus qu'un agent laisse tourner après la fin de la commande qui les a lancés (tâches de fond, serveurs de dev), et le CPU des processus brefs, en mettant chaque pane dans des jobs Windows. Attention : dans les premières secondes d'une commande qu'un agent lance hors de son job (Claude Code le fait ; jusqu'au passage suivant de la sidebar, environ 5 s), un programme qu'elle lance et qui exige de quitter son job pour lancer un processus échoue, avec un simple « Accès refusé ». Cas rare, qui ne devrait pas se présenter en usage normal (Claude Code et Playwright fonctionnent). Sans effet sur les processus déjà lancés quand le réglage est activé (l'agent d'un pane déjà ouvert, par exemple), ni sur les panes dont le shell est Git Bash (MSYS2). Une fois désactivé, un pane neuf n'a plus de job ; ceux qui en ont un le gardent jusqu'à leur fermeture.",
+                "jobs",
                 side.into(),
             ),
             Item::TabBar => (
@@ -977,6 +991,7 @@ impl State {
                     s.ttl_seconds = value
                 })?
             }
+            Item::Jobs => self.toggle_sidebar("jobs", |s| &mut s.jobs)?,
             Item::TabBar => self.toggle_sidebar("tab_bar", |s| &mut s.tab_bar)?,
             Item::Colors => self.toggle_sidebar("colors", |s| &mut s.colors)?,
             // Typed, see `change`.

@@ -196,6 +196,7 @@ Un fichier qui est un lien (déployé par stow ou chezmoi, par exemple) reste un
 | Reproposer les plugins refusés | affichée tant qu'un nouveau plugin a été refusé : oublie les plugins refusés, proposés de nouveau dès la vérification suivante, voir [Nouveaux plugins](#nouveaux-plugins) | |
 | Durée de vie d'une valeur | `ttl_seconds`, de 1 à 600 secondes : Entrée pour la taper, gauche et droite par pas de 5 | `sidebar.toml` |
 | Shells | `shells` : un élément par shell, à modifier, retirer, ou ajouter sur la case `+` | `sidebar.toml` |
+| Compter les processus détachés | `jobs`, affiché sous Windows seulement, désactivé par défaut : chaque pane dans des job objects, qui gardent dans ses chiffres les processus dont le parent s'est terminé ; son aide signale l'échec rare qu'il peut causer ([sidebar](sidebar.md#jobs-windows)) | `sidebar.toml` |
 | Barre d'onglets (Totaux CPU / mémoire) | `tab_bar` | `sidebar.toml` |
 | Couleurs | `colors` : les [couleurs par seuil](sidebar.md#couleurs-par-seuil) | `sidebar.toml` |
 | Seuils CPU, Seuils mémoire (Herdr ; machine) | les quatre jeux de seuils : chacune des trois valeurs se choisit et se tape à part ; elles doivent rester croissantes | `sidebar.toml` |
