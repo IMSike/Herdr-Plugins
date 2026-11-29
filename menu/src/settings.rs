@@ -1459,17 +1459,24 @@ mod tests {
     fn a_long_description_shows_whole() {
         let mut state = state();
         state.tab = Tab::Sidebar;
-        state.selected = state
-            .items()
+        // The longest of the tab, whatever the system (`jobs` on Windows).
+        let items = state.items();
+        let (index, &longest) = items
             .iter()
-            .position(|&item| item == Item::Jobs)
+            .enumerate()
+            .max_by_key(|&(_, &item)| state.about(item).0.len())
             .unwrap();
-        let text = rendered(&state, 100, 40);
+        state.selected = index;
+        let (what, place) = state.about(longest);
+        // More than the three rows a description always has, at this width.
+        assert!(what.len() > 120, "{what}");
+        let text = rendered(&state, 40, 60);
         let about: String = text
             .lines()
-            .skip_while(|line| !line.contains("jobs · sidebar.toml"))
+            .skip_while(|line| !line.contains(&place))
             .collect();
-        assert!(about.contains("Git Bash (MSYS2)."), "{text}");
+        let end = what.split_whitespace().last().unwrap();
+        assert!(about.contains(end), "{text}");
         assert!(!about.contains('…'), "{text}");
     }
 
