@@ -795,9 +795,10 @@ struct RowDraw<'a> {
 impl RowDraw<'_> {
     fn draw(&self, pen: &mut Pen, state: &State, item: Item) {
         let (cols, y) = (self.cols, self.y);
-        // A threshold without colors to set is drawn, but greyed.
-        let inert =
-            matches!(item, Item::Levels(_)) && state.sidebar.as_ref().is_some_and(|s| !s.colors);
+        // A threshold neither colors nor bars use is drawn, but greyed.
+        let inert = matches!(item, Item::Levels(_))
+            && state.menu.totals != crate::config::TotalsStyle::Bars
+            && state.sidebar.as_ref().is_some_and(|s| !s.colors);
         let text = if inert { GREY } else { FG };
         let base = if self.selected {
             Style::fg(text).on(BG2)
