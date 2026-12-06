@@ -62,12 +62,30 @@ impl FileAction {
     pub const ALL: [Self; 3] = [Self::Preview, Self::Select, Self::Application];
 }
 
+/// What a click on a folder does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderAction {
+    /// Revealed in herdr-explorer's tree, in the clicked pane's tab;
+    /// without herdr-explorer, as `Select`.
+    #[default]
+    Explorer,
+    /// Selected in the File Explorer, in its parent folder.
+    Select,
+}
+
+impl FolderAction {
+    /// Every value, in the order the settings screen shows them.
+    pub const ALL: [Self; 2] = [Self::Explorer, Self::Select];
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
-    /// What a click on a file does; a folder is always selected in its
-    /// parent.
+    /// What a click on a file does.
     pub file: FileAction,
+    /// What a click on a folder does; never opened as a file is.
+    pub folder: FolderAction,
     /// The file types (without the dot, any case) the default application
     /// may open; any other one is selected instead.
     pub open_types: Vec<String>,
@@ -83,6 +101,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             file: FileAction::default(),
+            folder: FolderAction::default(),
             open_types: OPEN_TYPES.iter().map(|t| t.to_string()).collect(),
             run_programs: false,
             confirm_programs: true,
@@ -116,10 +135,12 @@ impl Settings {
 
     /// What a click goes by when `links.toml` cannot be used at all (a
     /// syntax error, an unknown setting) or found (no config folder): never
-    /// more than the user chose, so a file is only selected and nothing runs.
+    /// more than the user chose, so a file or a folder is only selected and
+    /// nothing runs.
     pub fn set_aside() -> Self {
         Self {
             file: FileAction::Select,
+            folder: FolderAction::Select,
             ..Self::default()
         }
     }
@@ -311,7 +332,11 @@ mod tests {
         assert_eq!(settings.file, FileAction::Select);
         assert!(settings.run_programs && settings.confirm_programs);
         assert_eq!(settings.open_types, Settings::default().open_types);
+        assert_eq!(settings.folder, FolderAction::Explorer);
+        let folder = parse("folder = \"select\"").unwrap().folder;
+        assert_eq!(folder, FolderAction::Select);
         assert!(parse("file = \"run\"").is_err());
+        assert!(parse("folder = \"open\"").is_err());
         assert!(parse("danger = true").is_err());
     }
 

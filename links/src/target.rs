@@ -25,6 +25,14 @@ impl Target {
     pub fn name(&self) -> &str {
         name_of(&self.path)
     }
+
+    /// What a notification calls it: its name, or its whole path when it has
+    /// none (the root of a drive, `C:\`).
+    pub fn shown_name(&self) -> &str {
+        Some(self.name())
+            .filter(|n| !n.is_empty())
+            .unwrap_or(&self.path)
+    }
 }
 
 /// The name of the file or folder at the canonical `path`, its last segment.
@@ -166,6 +174,13 @@ mod tests {
             kind: Kind::File,
         };
         assert_eq!(target.name(), "Cargo.toml");
+        assert_eq!(target.shown_name(), "Cargo.toml");
+        let drive = Target {
+            path: r"C:\".into(),
+            kind: Kind::Folder,
+        };
+        assert_eq!(drive.name(), "");
+        assert_eq!(drive.shown_name(), r"C:\");
     }
 
     #[test]

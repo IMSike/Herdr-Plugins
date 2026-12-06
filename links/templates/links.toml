@@ -1,13 +1,18 @@
 # Réglages des liens (imsike.links) : ce que fait un ctrl+clic sur un chemin que
 # dx (le plugin Claude Code) a rendu cliquable. Une ligne commentée garde sa valeur
 # par défaut. Chaque clic relit ce fichier ; l'entrée Settings du menu les règle.
-# Un dossier est toujours sélectionné dans l'Explorateur de fichiers.
+# Un dossier n'est jamais ouvert avec un programme.
 
 # Un fichier : "preview" (l'aperçu de herdr-explorer ; sans lui, comme
 # "application"), "select" (sélectionné dans l'Explorateur, pas ouvert avec son
 # programme) ou "application" (le programme que Windows lui associe, pour les
 # types ci-dessous).
 # file = "preview"
+
+# Un dossier : "explorer" (montré dans l'arbre de herdr-explorer, dans l'onglet
+# du pane cliqué ; sans lui, comme "select") ou "select" (sélectionné dans
+# l'Explorateur de fichiers).
+# folder = "explorer"
 
 # Types (sans le point, casse indifférente) que l'application par défaut peut
 # ouvrir : aucun ne lance de code par lui-même (le programme qui l'ouvre peut

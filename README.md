@@ -10,7 +10,7 @@
 
 | Plugin | Contents |
 |---|---|
-| [`links`](docs/en/plugins/links.md) | Opens the paths the Claude Code plugin dx makes clickable, on a ctrl+click: herdr-explorer's preview, the File Explorer, or the file's program, never a program unless allowed; Windows only |
+| [`links`](docs/en/plugins/links.md) | Opens the paths the Claude Code plugin dx makes clickable, on a ctrl+click: herdr-explorer's preview or tree, the File Explorer, or the file's program, never a program unless allowed; Windows only |
 | [`menu`](docs/en/plugins/menu.md) | Starts a tool (lazygit, gh-dash, VS Code…) from a `Tools` pane of icons above the file explorer, or from a popup menu; figures on the workspace folder; updates Herdr and the plugins, green when a new version is out; opens the settings; recovers the agents a session lost |
 | [`sidebar`](docs/en/plugins/sidebar.md) | A workspace → agents tree in Herdr's Agents panel, with CPU, memory and shell counts; totals of Herdr's processes and of the whole machine for the menu's `Tools` pane or the tab bar |
 

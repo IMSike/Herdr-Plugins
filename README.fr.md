@@ -10,7 +10,7 @@ Des plugins [Herdr](https://herdr.dev) : ceux qu'[OS-Setup](https://github.com/I
 
 | Plugin | Contenu |
 |---|---|
-| [`links`](docs/fr/plugins/links.md) | Ouvre les chemins que le plugin Claude Code dx rend cliquables, sur un ctrl+clic : aperçu de herdr-explorer, Explorateur de fichiers, ou programme du fichier, jamais un programme sans accord ; Windows seulement |
+| [`links`](docs/fr/plugins/links.md) | Ouvre les chemins que le plugin Claude Code dx rend cliquables, sur un ctrl+clic : aperçu ou arbre de herdr-explorer, Explorateur de fichiers, ou programme du fichier, jamais un programme sans accord ; Windows seulement |
 | [`menu`](docs/fr/plugins/menu.md) | Lance un outil (lazygit, gh-dash, VS Code…) depuis un pane `Tools` d'icônes au-dessus de l'explorateur de fichiers, ou depuis un menu en popup ; chiffres sur le dossier du workspace ; met à jour Herdr et les plugins, en vert quand une nouvelle version sort ; ouvre les réglages ; récupère les agents qu'une session a perdus |
 | [`sidebar`](docs/fr/plugins/sidebar.md) | Un arbre workspace → agents dans le panneau Agents de Herdr, avec CPU, mémoire et nombre de shells ; totaux des processus de Herdr et de la machine entière pour le pane `Tools` du menu ou la barre d'onglets |
 

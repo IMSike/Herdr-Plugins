@@ -6,7 +6,7 @@
 
 | Page | Contents |
 |---|---|
-| [links](plugins/links.md) | Opens dx's path links on a ctrl+click: preview, File Explorer or the file's program; `links.toml`, the open types and the Danger settings; requirements |
+| [links](plugins/links.md) | Opens dx's path links on a ctrl+click: preview or tree, File Explorer or the file's program; `links.toml`, the open types and the Danger settings; requirements |
 | [menu](plugins/menu.md) | `Tools` pane above the file explorer, or popup menu, that starts a tool (lazygit, gh-dash, VS Code…); its entries and settings, `menu.toml`; updating Herdr, opening the settings, recovering a session |
 | [sidebar](plugins/sidebar.md) | Workspace → agents tree with CPU, memory and shells, as sidebar tokens; the rows to add to `config.toml`, `sidebar.toml` |
 

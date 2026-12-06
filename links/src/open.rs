@@ -1,5 +1,6 @@
-//! The runs a click leads to: the File Explorer, herdr-explorer's preview,
-//! the confirmation popup, and Herdr's notification of a refusal.
+//! The runs a click leads to: the File Explorer, herdr-explorer (its preview
+//! or its tree), the confirmation popup, and Herdr's notification of a
+//! refusal.
 
 use crate::url::Lines;
 use serde_json::{Value, json};
@@ -9,9 +10,10 @@ use std::time::{Duration, Instant};
 
 /// herdr-explorer's plugin id.
 const EXPLORER_ID: &str = "gcaudan.explorer";
-/// How long the preview may take; past it, the click does nothing else.
+/// How long herdr-explorer may take to show a file or a folder; past it, the
+/// click does nothing else.
 pub const PEEK_TIMEOUT: Duration = Duration::from_secs(3);
-/// How often a running preview is checked.
+/// How often a running `peek` is checked.
 const PEEK_CHECK_EVERY: Duration = Duration::from_millis(20);
 /// The path the confirmation popup shows, canonical.
 pub const PATH_ENV: &str = "HERDR_LINKS_PATH";
@@ -97,7 +99,7 @@ fn explorer_in(result: &Value) -> Option<(PathBuf, PathBuf)> {
     Some((root.join("bin").join("herdr-explorer.exe"), root))
 }
 
-/// `peek`'s argument: the file, and its lines after a colon.
+/// `peek`'s argument: the file, and its lines after a colon, or the folder.
 fn peek_arg(path: &str, lines: Option<Lines>) -> String {
     match lines {
         Some(lines) => format!("{path}:{}", lines.peek_places()),
@@ -108,7 +110,7 @@ fn peek_arg(path: &str, lines: Option<Lines>) -> String {
 /// Whether `name` is a variable of this plugin's that herdr-explorer would
 /// read as its own (`HERDR_PLUGIN_ID`, its state and config folders, the
 /// invocation's context): left out of its environment. `HERDR_PANE_ID`
-/// stays, the pane whose tab shows the preview.
+/// stays, the pane whose tab shows the file or the folder.
 fn is_the_plugin_s(name: &str) -> bool {
     name.to_uppercase().starts_with("HERDR_PLUGIN_")
 }
@@ -119,18 +121,19 @@ fn is_herdr_s(name: &str) -> bool {
     name.to_uppercase().starts_with("HERDR_")
 }
 
-/// Why the preview did not show a file.
+/// Why herdr-explorer did not show a file or a folder.
 #[derive(Debug, PartialEq, Eq)]
 pub enum NotPeeked {
     /// herdr-explorer could not show it: the click falls back.
     Failed(String),
     /// herdr-explorer did not answer in time. It is stopped, but what it
-    /// started may still show the file (a `herdr` it runs outlives it): the
-    /// click opens nothing else, so as not to open the file twice.
+    /// started may still show it (a `herdr` it runs outlives it): the click
+    /// opens nothing else, so as not to show it twice.
     Slow,
 }
 
-/// Shows `path` in herdr-explorer's preview of the clicked pane's tab.
+/// Shows `path` with herdr-explorer in the clicked pane's tab: a file in its
+/// preview, a folder in its tree.
 pub fn peek(exe: &Path, root: &Path, path: &str, lines: Option<Lines>) -> Result<(), NotPeeked> {
     let mut command = Command::new(exe);
     command

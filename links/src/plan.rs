@@ -2,20 +2,20 @@
 //! decided here without any I/O, run by `open`.
 
 use crate::target::{Kind, Target};
-use herdr_api::links::{FileAction, Settings};
+use herdr_api::links::{FileAction, FolderAction, Settings};
 
-/// What a click does: the preview first, or something at once.
+/// What a click does: herdr-explorer first, or something at once.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
-    /// Shown in herdr-explorer's preview; when it is missing or fails,
-    /// `then`.
-    Preview {
+    /// Shown by herdr-explorer, a file in its preview, a folder in its
+    /// tree; when it is missing or fails, `then`.
+    Peek {
         then: Act,
     },
     Now(Act),
 }
 
-/// What is done with a target, other than the preview.
+/// What is done with a target, other than showing it with herdr-explorer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Act {
     /// Selected in the File Explorer, in its parent folder.
@@ -29,15 +29,19 @@ pub enum Act {
     SelectNotAllowed,
 }
 
-/// What a click on `target` does. A folder is always selected: opening it
-/// would run a program put in its place, and Explorer would show it anyway.
+/// What a click on `target` does. A folder is never opened as a file is:
+/// that would run a program put in its place. It is shown in
+/// herdr-explorer's tree, or selected.
 pub fn plan(settings: &Settings, target: &Target) -> Step {
     if target.kind == Kind::Folder {
-        return Step::Now(Act::Select);
+        return match settings.folder {
+            FolderAction::Explorer => Step::Peek { then: Act::Select },
+            FolderAction::Select => Step::Now(Act::Select),
+        };
     }
     match settings.file {
         FileAction::Select => Step::Now(Act::Select),
-        FileAction::Preview => Step::Preview {
+        FileAction::Preview => Step::Peek {
             then: with_application(settings, target),
         },
         FileAction::Application => Step::Now(with_application(settings, target)),
@@ -80,14 +84,17 @@ mod tests {
     }
 
     #[test]
-    fn a_folder_is_always_selected() {
+    fn a_folder_is_never_opened() {
         let folder = Target {
             path: r"C:\repo".into(),
             kind: Kind::Folder,
         };
+        let in_the_tree = Step::Peek { then: Act::Select };
         for action in FileAction::ALL {
             for run in [false, true] {
-                let settings = with(action, run, false);
+                let mut settings = with(action, run, false);
+                assert_eq!(plan(&settings, &folder), in_the_tree);
+                settings.folder = FolderAction::Select;
                 assert_eq!(plan(&settings, &folder), Step::Now(Act::Select));
             }
         }
@@ -98,13 +105,13 @@ mod tests {
         let settings = Settings::default();
         assert_eq!(
             plan(&settings, &file("a.rs")),
-            Step::Preview { then: Act::Open }
+            Step::Peek { then: Act::Open }
         );
         // A program is previewed too: the preview runs nothing; should it
         // fail, the program is only selected.
         assert_eq!(
             plan(&settings, &file("setup.exe")),
-            Step::Preview {
+            Step::Peek {
                 then: Act::SelectNotAllowed
             }
         );

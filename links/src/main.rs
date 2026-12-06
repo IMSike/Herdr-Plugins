@@ -4,7 +4,8 @@
 //! 1. `open` (the action of the `dx-open` link handler) reads the clicked URL
 //!    (`url`), checks its path on disk (`target`), and decides from
 //!    `links.toml` what to do (`plan`): select it in the File Explorer,
-//!    preview it in herdr-explorer, open it with its program, or ask first.
+//!    show it with herdr-explorer (a file in its preview, a folder in its
+//!    tree), open it with its program, or ask first.
 //! 2. `confirm` (a popup `open` opens when a file outside `open_types` may
 //!    run, `run_programs` and `confirm_programs` on) shows its real path and
 //!    opens it on Enter (`confirm`).
@@ -25,8 +26,6 @@ use std::process::ExitCode;
 const CLICKED_URL_ENV: &str = "HERDR_PLUGIN_CLICKED_URL";
 /// The notifications' title.
 const NOT_OPENED: &str = "Lien non ouvert";
-/// The title of the notification of a preview that did not answer in time.
-const SLOW_PREVIEW: &str = "Aperçu lent";
 
 fn main() -> ExitCode {
     let result = if !cfg!(windows) {
@@ -73,22 +72,28 @@ fn settings_from(loaded: Result<Loaded, String>) -> (Settings, Option<String>) {
     }
 }
 
-/// What a click says when `links.toml` is set aside (`why`): a file is only
-/// selected; a folder is selected as always, so the notice speaks of files.
+/// What a click says when `links.toml` is set aside (`why`): the file or the
+/// folder is only selected.
 fn set_aside_notice(why: &str, kind: target::Kind) -> String {
     match kind {
         target::Kind::File => format!("{why} : le fichier est seulement sélectionné"),
-        target::Kind::Folder => format!("{why} : les fichiers sont seulement sélectionnés"),
+        target::Kind::Folder => format!("{why} : le dossier est seulement sélectionné"),
     }
 }
 
-/// What a click says when herdr-explorer did not answer in time about the
-/// file `name`: the preview may still show, and nothing else is opened.
-fn slow_notice(name: &str) -> String {
-    format!(
-        "{name} : herdr-explorer n'a pas répondu en {} s ; l'aperçu peut encore s'afficher, rien d'autre n'est ouvert",
+/// The title and the text of the notification of herdr-explorer not
+/// answering in time about `name`: the file's preview, or the folder in the
+/// tree, may still show, and nothing else is opened.
+fn slow_notice(name: &str, kind: target::Kind) -> (&'static str, String) {
+    let (title, still) = match kind {
+        target::Kind::File => ("Aperçu lent", "l'aperçu peut encore s'afficher"),
+        target::Kind::Folder => ("Arbre lent", "l'arbre peut encore le montrer"),
+    };
+    let text = format!(
+        "{name} : herdr-explorer n'a pas répondu en {} s ; {still}, rien d'autre n'est ouvert",
         open::PEEK_TIMEOUT.as_secs()
-    )
+    );
+    (title, text)
 }
 
 /// `herdr-links open`: the click.
@@ -115,19 +120,22 @@ fn open() -> Result<(), String> {
             &set_aside_notice(&why, target.kind),
         );
     }
+    // A folder's lines mean nothing.
+    let lines = link.lines.filter(|_| target.kind == target::Kind::File);
     let act = match plan::plan(&settings, &target) {
         Step::Now(act) => act,
-        Step::Preview { then } => match open::find_explorer() {
+        Step::Peek { then } => match open::find_explorer() {
             None => then,
-            Some((exe, root)) => match open::peek(&exe, &root, &target.path, link.lines) {
+            Some((exe, root)) => match open::peek(&exe, &root, &target.path, lines) {
                 Ok(()) => return Ok(()),
                 Err(open::NotPeeked::Failed(e)) => {
                     eprintln!("herdr-links : {e}");
                     then
                 }
-                // The preview may still come: nothing else is opened.
+                // herdr-explorer may still show it: nothing else is opened.
                 Err(open::NotPeeked::Slow) => {
-                    open::notify(SLOW_PREVIEW, &slow_notice(target.name()));
+                    let (title, text) = slow_notice(target.shown_name(), target.kind);
+                    open::notify(title, &text);
                     return Ok(());
                 }
             },
@@ -141,7 +149,7 @@ fn open() -> Result<(), String> {
     Ok(())
 }
 
-/// Does what a click comes to, the preview aside.
+/// Does what a click comes to, herdr-explorer aside.
 fn run(act: Act, target: &target::Target) -> Result<(), String> {
     match act {
         Act::Select => open::explorer(&open::select_arg(&target.path)),
@@ -164,12 +172,13 @@ fn run(act: Act, target: &target::Target) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use herdr_api::links::FileAction;
+    use herdr_api::links::{FileAction, FolderAction};
 
     #[test]
     fn an_unusable_file_only_selects() {
         let (settings, why) = settings_from(Err("links.toml ignoré : x".into()));
         assert_eq!(settings.file, FileAction::Select);
+        assert_eq!(settings.folder, FolderAction::Select);
         assert!(!settings.run_programs);
         assert_eq!(why.as_deref(), Some("links.toml ignoré : x"));
         let chosen = Settings {
@@ -202,14 +211,24 @@ mod tests {
         let file = set_aside_notice("x", target::Kind::File);
         assert_eq!(file, "x : le fichier est seulement sélectionné");
         let folder = set_aside_notice("x", target::Kind::Folder);
-        assert_eq!(folder, "x : les fichiers sont seulement sélectionnés");
+        assert_eq!(folder, "x : le dossier est seulement sélectionné");
     }
 
     #[test]
     fn a_slow_preview_says_nothing_else_opens() {
         assert_eq!(
-            slow_notice("a.rs"),
-            "a.rs : herdr-explorer n'a pas répondu en 3 s ; l'aperçu peut encore s'afficher, rien d'autre n'est ouvert"
+            slow_notice("a.rs", target::Kind::File),
+            (
+                "Aperçu lent",
+                "a.rs : herdr-explorer n'a pas répondu en 3 s ; l'aperçu peut encore s'afficher, rien d'autre n'est ouvert".into()
+            )
+        );
+        assert_eq!(
+            slow_notice("src", target::Kind::Folder),
+            (
+                "Arbre lent",
+                "src : herdr-explorer n'a pas répondu en 3 s ; l'arbre peut encore le montrer, rien d'autre n'est ouvert".into()
+            )
         );
     }
 

@@ -2,7 +2,7 @@
 
 **English** · [Français](../../fr/plugins/links.md)
 
-Opens the paths the Claude Code plugin [dx](https://github.com/IMSike/CC-Plugins/blob/main/docs/en/plugins/dx.md) makes clickable in Claude's replies, on a **ctrl+click** in Herdr: in herdr-explorer's preview, selected in the File Explorer, or with the program Windows associates with the file. A file that may run code is never opened with its program unless you allow it. Windows only. Why it works this way: [ADR 0012](../adr/0012-link-dispatch.md).
+Opens the paths the Claude Code plugin [dx](https://github.com/IMSike/CC-Plugins/blob/main/docs/en/plugins/dx.md) makes clickable in Claude's replies, on a **ctrl+click** in Herdr: a file in herdr-explorer's preview, selected in the File Explorer, or with the program Windows associates with it; a folder in herdr-explorer's tree, or selected in the File Explorer. A file that may run code is never opened with its program unless you allow it. Windows only. Why it works this way: [ADR 0012](../adr/0012-link-dispatch.md).
 
 ## Installation
 
@@ -18,7 +18,9 @@ dx draws a path that exists as a link `dx-open:///C:/folder/file.rs#L12-L14`. On
 
 | Target | What happens |
 |---|---|
-| A folder | Selected in its parent, in the File Explorer. Never opened as `explorer.exe <folder>`, which would launch a file put in its place. |
+| A folder, `folder = "explorer"` (default) | Shown in herdr-explorer's tree, in the clicked pane's tab (the explorer opens when the tab has none, the focus stays on the terminal): unfolded down to it when it is under the tree's folder or the tab's (the tree going back to the tab's folder), the tree's root for a while otherwise (see herdr-explorer's [Reveal a folder](https://github.com/gcaudan/herdr-explorer/blob/main/docs/usage/explorer.md#reveal-a-folder)). Without herdr-explorer, with a version that does not reveal folders yet, or when it fails, as `"select"`. When herdr-explorer does not answer within 3 s, nothing else opens: a notification « Arbre lent » says so. |
+| A folder, `folder = "select"` | Selected in its parent, in the File Explorer. |
+| Any folder | Never opened as `explorer.exe <folder>`, which would launch a file put in its place. |
 | A file, `file = "preview"` (default) | Shown in herdr-explorer's preview, in the clicked pane's tab, scrolled to its lines. Without herdr-explorer, or when the preview fails, as `"application"`. When herdr-explorer does not answer within 3 s, nothing else opens, since the preview may still show: a notification « Aperçu lent » says so. |
 | A file, `file = "select"` | Selected in the File Explorer, not opened with its program; the File Explorer may still read it (see the end of [Danger](#danger)). |
 | A file, `file = "application"` | Opened with the program Windows associates with it, when its type is in `open_types`. Any other one is selected in the File Explorer, with a Herdr notification saying why, unless the **Danger** settings allow it. |
@@ -29,11 +31,12 @@ The plugin never opens anything by itself: only your click runs it, once.
 
 ## Settings
 
-`links.toml`, in the plugin's config folder (`herdr plugin config-dir imsike.links`), read at each click. The [menu](menu.md)'s Settings screen sets them, in its **Liens** tab (**Liens** and **Danger** sections). A missing file or setting keeps its default. A wrong type in `open_types` is left out and logged, the others kept. A file that cannot be used at all (a syntax error, an unknown setting, a wrong value of another setting) is set aside: each click says so in a Herdr notification and only selects files, so it never opens more than you chose. So is a file the plugin cannot find, when Herdr gives it no config folder (`HERDR_PLUGIN_CONFIG_DIR` missing): you may have written one. The template, every setting commented out at its default: [`links/templates/links.toml`](../../../links/templates/links.toml).
+`links.toml`, in the plugin's config folder (`herdr plugin config-dir imsike.links`), read at each click. The [menu](menu.md)'s Settings screen sets them, in its **Liens** tab (**Liens** and **Danger** sections). A missing file or setting keeps its default. A wrong type in `open_types` is left out and logged, the others kept. A file that cannot be used at all (a syntax error, an unknown setting, a wrong value of another setting) is set aside: each click says so in a Herdr notification and only selects files and folders, so it never opens more than you chose. So is a file the plugin cannot find, when Herdr gives it no config folder (`HERDR_PLUGIN_CONFIG_DIR` missing): you may have written one. The template, every setting commented out at its default: [`links/templates/links.toml`](../../../links/templates/links.toml).
 
 | Setting | Default | What it does |
 |---|---|---|
 | `file` | `"preview"` | What a click on a file does: `"preview"`, `"select"` or `"application"` (see above). |
+| `folder` | `"explorer"` | What a click on a folder does: `"explorer"` or `"select"` (see above). |
 | `open_types` | see below | The types (without the dot, any case) the default application may open. |
 | `run_programs` | `false` | **Danger.** A file of a type outside `open_types` opens with its program too: a program, a script or an installer runs. |
 | `confirm_programs` | `true` | With `run_programs`: a popup shows the file's real path and its type, and opens it only on Enter (Esc or any other key cancels at once, even in its first 1.1 s). The menu's Settings screen turns it on again each time it turns `run_programs` on. |
@@ -64,7 +67,7 @@ Any extension may be added (`$$$`, `!ut`, `(x)`…), with or without its dot, in
 
 A link can come from anywhere: Claude can write a link to any file under any text, and any program in any pane can print one. With `run_programs` off, no link can make the plugin open a file outside `open_types` with its program. Turn it on only if you need it, and keep `confirm_programs` on: the popup shows the real path, not the link's text, and the file's type (`Type .exe`), and checks the path again before opening it. A shortcut's own path is not what it launches: for any shortcut (`.lnk`, `.url`, `.pif`, `.website`, `.application`, `.appref-ms`, `.rdp`, `.scf`, `.settingcontent-ms`, `.shb`, `.xnk`, `.library-ms`, `.searchConnector-ms`, `.search-ms`, `.wsh`, `.jnlp`, `.ica`), the popup adds a red line « Raccourci : ouvre une autre cible, non affichée ». It does not read what the shortcut opens, not even an Internet shortcut's address: Windows reads a `.url` in a way that is not documented, and the address shown could differ from the one opened. It cannot be confirmed by accident: only a plain Enter, typed a moment after the popup opens and with the whole path shown, confirms; any other key cancels ([ADR 0012](../adr/0012-link-dispatch.md#decision) says how).
 
-Whatever the settings, a link can make the File Explorer show a folder the model chose, and the File Explorer reads what it shows, as any of its windows on that folder would, but here the plugin opens the window:
+A folder herdr-explorer shows (`folder = "explorer"`) is not shown by the File Explorer: herdr-explorer lists the folder and runs `git status` in it, with the repository's fsmonitor, hooks and filters off, never the File Explorer's shell handlers, and refuses a folder behind a network share. Otherwise (`folder = "select"`, herdr-explorer missing or failing, a file selected, a `links.toml` set aside), a link can make the File Explorer show a folder the model chose, and the File Explorer reads what it shows, as any of its windows on that folder would, but here the plugin opens the window:
 
 - a `desktop.ini`, a `.lnk`, a `.url`, a `.scf` or a `.library-ms` in it whose icon points to a network share (`\\host\…`, as a `.url`'s `IconFile=\\host\…`) can make Windows connect to that host and send it your NTLM hash;
 - a file selected is not opened with its program, but with the File Explorer's preview pane on, selecting it runs the preview handler of its type (Office's, a PDF reader's…), which reads the file, and the folder's thumbnails are made by the thumbnail handlers of its files' types, which read them too: a flaw in one of them meets a file the model chose.
@@ -79,7 +82,7 @@ Before refusing a path on a network share, the plugin follows the link's symboli
 | Herdr | `imsike.links` installed and enabled | The link handler. dx says when it is missing. |
 | Herdr's `config.toml` | `ui.mouse_capture` on (the default) | Link clicks reach plugins only then. |
 | Windows Terminal's `settings.json` | `"experimental.detectURLs": false` in `profiles.defaults` | Otherwise Windows Terminal hands ctrl+clicked `file://` text to Windows before Herdr sees it. |
-| Optional | [herdr-explorer](https://github.com/gcaudan/herdr-explorer) | The preview; without it, `"preview"` opens with the program, within `open_types`. |
+| Optional | [herdr-explorer](https://github.com/gcaudan/herdr-explorer) | The preview, and the tree for a folder (1.2.0 or later; an older one selects the folder); without it, `"preview"` opens with the program, within `open_types`, and `"explorer"` selects the folder. |
 
 ## Logs
 

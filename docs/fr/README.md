@@ -6,7 +6,7 @@
 
 | Page | Contenu |
 |---|---|
-| [links](plugins/links.md) | Ouvre les liens de chemins de dx sur un ctrl+clic : aperçu, Explorateur de fichiers ou programme du fichier ; `links.toml`, les types ouverts et les réglages Danger ; prérequis |
+| [links](plugins/links.md) | Ouvre les liens de chemins de dx sur un ctrl+clic : aperçu ou arbre, Explorateur de fichiers ou programme du fichier ; `links.toml`, les types ouverts et les réglages Danger ; prérequis |
 | [menu](plugins/menu.md) | Pane `Tools` au-dessus de l'explorateur de fichiers, ou menu en popup, qui lance un outil (lazygit, gh-dash, VS Code…) ; ses entrées et réglages, `menu.toml` ; mise à jour de Herdr, ouverture des réglages, récupération d'une session |
 | [sidebar](plugins/sidebar.md) | Arbre workspace → agents avec CPU, mémoire et shells, en tokens de sidebar ; les lignes à ajouter au `config.toml`, `sidebar.toml` |
 

@@ -19,7 +19,7 @@ Options studied:
 
 ## Decision
 
-Each plugin reads a TOML file of its own in its config folder: `menu.toml` (settings at the top, then the entries), `sidebar.toml`, `links.toml` ([ADR 0012](0012-link-dispatch.md)). A missing file or setting keeps its default; an unknown setting makes the file ignored, with the reason shown (menu), logged (sidebar), or said in a notification at each click and shown by the menu's settings screen (links, which then only selects files). The sidebar's `install` writes its config folder's path in its state folder for the tab bar runs.
+Each plugin reads a TOML file of its own in its config folder: `menu.toml` (settings at the top, then the entries), `sidebar.toml`, `links.toml` ([ADR 0012](0012-link-dispatch.md)). A missing file or setting keeps its default; an unknown setting makes the file ignored, with the reason shown (menu), logged (sidebar), or said in a notification at each click and shown by the menu's settings screen (links, which then only selects files and folders). The sidebar's `install` writes its config folder's path in its state folder for the tab bar runs.
 
 The menu's built-in entry **Settings** opens a settings screen (TUI) in a popup, for the few settings of the plugins (number format, the `Tools` pane's totals, the sidebar's settings, the links plugin's settings). Each change is written at once to the plugin's file with `toml_edit`, which keeps its comments and its other settings; a setting commented out in the file takes its value in its place. A plugin's file that does not exist is created from its commented template first.
 
