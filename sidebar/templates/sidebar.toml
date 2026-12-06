@@ -25,15 +25,15 @@
 # Noms des processus comptés comme shells (sans .exe, casse indifférente).
 # shells = ["bash", "sh", "zsh", "fish", "dash", "nu", "pwsh", "powershell", "cmd"]
 
-# Totaux (panes, machine) aussi dans la barre d'onglets ; le pane Tools les affiche.
+# Totaux (Herdr, machine) aussi dans la barre d'onglets ; le pane Tools les affiche.
 # tab_bar = false
 
 # Couleurs par seuil (vert, jaune, orange, rouge) des totaux du pane Tools.
 # Les barres du pane Tools suivent ces seuils, couleurs ou non.
 # colors = false
 
-# Seuils (trois, croissants) du total des workspaces : CPU en % de la machine,
-# mémoire en Go.
+# Seuils (trois, croissants) du total de Herdr (son serveur et tout ce qu'il
+# lance) : CPU en % de la machine, mémoire en Go.
 # cpu_levels = [10, 25, 50]
 # memory_levels = [1, 2, 4]
 
