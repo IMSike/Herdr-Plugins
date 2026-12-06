@@ -1247,8 +1247,8 @@ fn handle(state: &mut State, drawn: &view::Drawn, event: &Event) -> bool {
                 Some(&tab) => state.show_tab(tab),
                 None => false,
             },
-            KeyCode::Left | KeyCode::Char('h') => state.change(item, false, false),
-            KeyCode::Right | KeyCode::Char('l') => state.change(item, true, false),
+            KeyCode::Left | KeyCode::Char('h') => state.tracked(|s| s.change(item, false, false)),
+            KeyCode::Right | KeyCode::Char('l') => state.tracked(|s| s.change(item, true, false)),
             KeyCode::Enter | KeyCode::Char(' ') => state.tracked(|s| s.change(item, true, true)),
             KeyCode::Delete | KeyCode::Backspace => {
                 state.tracked(|s| s.remove_part(item));
@@ -1717,5 +1717,21 @@ mod tests {
             "[10, 25, 50]"
         );
         let _ = std::fs::remove_file(file);
+    }
+
+    /// A change made with the arrow keys can be undone, as one made with
+    /// the mouse or Enter.
+    #[test]
+    fn a_change_made_with_the_arrows_is_undone() {
+        let dir = herdr_api::TempDir::new("menu-arrows-undo").unwrap();
+        let mut state = state_in(&dir);
+        state.focus(Item::Totals);
+        let before = state.menu.totals;
+        let drawn = view::render(&state, 92, 60);
+        let right = event::KeyEvent::new(KeyCode::Right, event::KeyModifiers::NONE);
+        handle(&mut state, &drawn, &Event::Key(right));
+        assert_ne!(state.menu.totals, before);
+        state.undo();
+        assert_eq!(state.menu.totals, before);
     }
 }
