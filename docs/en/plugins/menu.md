@@ -172,8 +172,8 @@ The window waits for Enter before closing, an error included. While it is open, 
  ──────────────────────────────────── decimal_comma · menu.toml, sidebar.toml
    Sépare les décimales par une virgule (2,4 Go) ou par un point (2.4 Go), dans le
    pane Tools comme dans la sidebar.
-   ✓ enregistré dans menu.toml                                     ↶ annuler
- ↑↓ naviguer   ←→ choisir   Espace suivant   Tab onglet   Échap fermer
+   ✓ enregistré dans menu.toml et sidebar.toml                     ↶ annuler
+ ↑↓ naviguer   ←→ choisir   Espace suivant   u annuler   Tab onglet   Échap fermer
 ```
 
 - The settings are split into tabs, named in the title bar, the current one in yellow: **Affichage** (number formats, CPU and memory totals, threshold colors), **Sidebar** (how long a value lasts, the shells, on Windows a Danger section), **Liens** (what a click on a file does, the open types, the Danger section) and **Système** (updates, configuration files, Herdr's reload, recovering a session). A tab whose plugin is not installed is not shown; on a narrow popup, the title gives way to the tabs, then only the current tab is named.

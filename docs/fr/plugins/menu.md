@@ -172,8 +172,8 @@ La fenêtre attend Entrée avant de se fermer, erreur comprise. Tant qu'elle est
  ──────────────────────────────────── decimal_comma · menu.toml, sidebar.toml
    Sépare les décimales par une virgule (2,4 Go) ou par un point (2.4 Go), dans le
    pane Tools comme dans la sidebar.
-   ✓ enregistré dans menu.toml                                     ↶ annuler
- ↑↓ naviguer   ←→ choisir   Espace suivant   Tab onglet   Échap fermer
+   ✓ enregistré dans menu.toml et sidebar.toml                     ↶ annuler
+ ↑↓ naviguer   ←→ choisir   Espace suivant   u annuler   Tab onglet   Échap fermer
 ```
 
 - Les réglages sont répartis en onglets, nommés dans la barre de titre, l'actuel en jaune : **Affichage** (formats des nombres, totaux CPU et mémoire, couleurs par seuil), **Sidebar** (durée de vie des valeurs, shells, sous Windows une section Danger), **Liens** (ce que fait un clic sur un fichier, les types ouverts, la section Danger) et **Système** (mises à jour, fichiers de configuration, rechargement de Herdr, récupération d'une session). L'onglet d'un plugin non installé n'apparaît pas ; dans un popup étroit, le titre laisse la place aux onglets, puis seul l'onglet actuel est nommé.
