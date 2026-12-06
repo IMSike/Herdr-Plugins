@@ -679,20 +679,16 @@ mod tests {
 
     #[test]
     fn msys_programs_are_told_by_their_runtime() {
-        let root = std::env::temp_dir().join(format!("herdr-sidebar-msys-{}", std::process::id()));
+        let root = herdr_api::TempDir::new("sidebar-msys").unwrap();
         let (bin, usr_bin) = (root.join("bin"), root.join("usr").join("bin"));
         let other = root.join("other").join("bin");
         for dir in [&bin, &usr_bin, &other] {
             std::fs::create_dir_all(dir).unwrap();
         }
         std::fs::write(usr_bin.join("msys-2.0.dll"), b"").unwrap();
-        let result = [
-            is_msys(&usr_bin.join("bash.exe")),
-            // Git for Windows' launcher, which starts `usr\bin\bash.exe`.
-            is_msys(&bin.join("bash.exe")),
-            is_msys(&other.join("pwsh.exe")),
-        ];
-        std::fs::remove_dir_all(&root).unwrap();
-        assert_eq!(result, [true, true, false]);
+        assert!(is_msys(&usr_bin.join("bash.exe")));
+        // Git for Windows' launcher, which starts `usr\bin\bash.exe`.
+        assert!(is_msys(&bin.join("bash.exe")));
+        assert!(!is_msys(&other.join("pwsh.exe")));
     }
 }
