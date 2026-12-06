@@ -149,9 +149,6 @@ impl State {
     /// Removes one type from the list the file holds now. Removing the last
     /// one is refused: emptying it is only done on purpose (`empty_types`).
     pub(super) fn remove_type(&mut self, text: &str) -> Result<String, String> {
-        if self.links.is_none() {
-            return Ok(String::new());
-        }
         let t = links::open_type(text)?;
         match self.edit_types(|array| remove_from(array, &t)) {
             None => Ok(String::new()),
