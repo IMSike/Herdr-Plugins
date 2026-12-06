@@ -42,18 +42,26 @@ pub struct Process {
     pub name: String,
 }
 
-/// `data` of the event a hook's command runs for (`HERDR_PLUGIN_EVENT_JSON`),
-/// or the event itself when it has none.
+/// `data` of the event a hook's command runs for (`HERDR_PLUGIN_EVENT_JSON`):
+/// Herdr gives the event as its socket sends it, `{"event": …, "data": …}`.
 pub fn event_data() -> Option<serde_json::Value> {
-    let json = std::env::var(env::EVENT_JSON).ok()?;
-    let event: serde_json::Value = serde_json::from_str(&json).ok()?;
-    Some(event.get("data").cloned().unwrap_or(event))
+    data_of(&std::env::var(env::EVENT_JSON).ok()?)
 }
 
-/// The pane of that event: `data.pane`, or `data` itself.
+/// The pane of that event, `data.pane` (`pane.created`, `pane.updated`).
 pub fn event_pane<T: DeserializeOwned>() -> Option<T> {
-    let data = event_data()?;
-    serde_json::from_value(data.get("pane").cloned().unwrap_or(data)).ok()
+    pane_of(event_data()?)
+}
+
+/// `data` of the event `json`.
+fn data_of(json: &str) -> Option<serde_json::Value> {
+    let mut event: serde_json::Value = serde_json::from_str(json).ok()?;
+    Some(event.get_mut("data")?.take())
+}
+
+/// `pane` of an event's `data`.
+fn pane_of<T: DeserializeOwned>(mut data: serde_json::Value) -> Option<T> {
+    serde_json::from_value(data.get_mut("pane")?.take()).ok()
 }
 
 /// Asks Herdr about the processes of a pane.
@@ -424,5 +432,20 @@ mod tests {
             .map(|e| e.unwrap().file_name())
             .collect();
         assert_eq!(left, ["keep.json"]);
+    }
+
+    /// As Herdr 0.9.5 gives them: its socket's event envelope.
+    #[test]
+    fn an_event_s_data_and_pane_are_read_from_its_envelope() {
+        let created =
+            r#"{"event":"pane.created","data":{"type":"pane_created","pane":{"pane_id":"p1"}}}"#;
+        let data = data_of(created).unwrap();
+        let pane: serde_json::Value = pane_of(data).unwrap();
+        assert_eq!(pane["pane_id"], "p1");
+        let closed = r#"{"event":"pane.closed","data":{"type":"pane_closed","pane_id":"p1","workspace_id":"w1"}}"#;
+        let data = data_of(closed).unwrap();
+        assert_eq!(data["workspace_id"], "w1");
+        assert_eq!(pane_of::<serde_json::Value>(data), None);
+        assert_eq!(data_of(r#"{"pane_id":"p1"}"#), None);
     }
 }
