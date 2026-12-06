@@ -70,8 +70,9 @@ command = ["target/release/herdr-sidebar", "event"]
 on = "pane.closed"
 command = ["target/release/herdr-sidebar", "event"]
 
-# A new pane gets its job objects as soon as possible (Windows, with the `jobs` setting):
+# A new pane gets its job objects as soon as possible (Windows only, with the `jobs` setting):
 # see docs/en/adr/0014-pane-job-objects.md.
 [[events]]
 on = "pane.created"
+platforms = ["windows"]
 command = ["target/release/herdr-sidebar", "enroll"]
