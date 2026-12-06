@@ -356,7 +356,7 @@ impl State {
 
     /// Shows the settings as the files hold them now; why a plugin ignores
     /// its file, if one does, as the screen says when it opens.
-    fn reread(&mut self) -> Option<String> {
+    pub(super) fn reread(&mut self) -> Option<String> {
         let mut ignored = None;
         if let Some(path) = &self.files.menu {
             let (menu, error) = config::load(path.parent());

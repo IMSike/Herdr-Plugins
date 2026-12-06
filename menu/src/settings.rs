@@ -1109,28 +1109,12 @@ fn tell_the_bar() {
 /// `herdr-menu settings`, in its popup.
 pub fn run() -> Result<(), String> {
     let files = Files::find();
-    let (menu, menu_error) = crate::menu_config();
-    let (sidebar, sidebar_error) = match &files.sidebar {
-        // Shown as the sidebar uses them: the defaults when it ignores the
-        // file, and why.
-        Some(path) => match Settings::read(path) {
-            Ok(settings) => (Some(settings), None),
-            Err(e) => (Some(Settings::default()), Some(e)),
-        },
-        None => (None, None),
-    };
-    let news = crate::update::check::news(menu.check_updates);
-    let links_file = files.links.clone();
-    let mut state = State::new(files, menu, sidebar, None);
-    // Shown as the links plugin uses them too: a file it sets aside only
-    // selects.
-    let links_error = links_file.and_then(|path| state.reread_links(&path));
-    state.news = news;
+    let mut state = State::new(files, Menu::default(), None, None);
+    // Shown as the plugins use them: the defaults for a file one ignores, a
+    // links file set aside only selects; and why.
+    state.status = state.reread().map(|e| (e, true));
+    state.news = crate::update::check::news(state.menu.check_updates);
     state.declined = crate::update::discover::declined();
-    state.status = menu_error
-        .or(sidebar_error)
-        .or(links_error)
-        .map(|e| (e, true));
     loop {
         show(&mut state).map_err(|e| e.to_string())?;
         if !std::mem::take(&mut state.recover) {
