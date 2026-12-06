@@ -7,12 +7,15 @@
 //! not want, left unticked, is not offered again until the settings say so.
 
 use serde::{Deserialize, Serialize};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// The plugins left unticked, by id, in the plugin's state folder.
 const DECLINED: &str = "declined-plugins.json";
 /// A plugin's manifest, in its folder.
 const MANIFEST: &str = "herdr-plugin.toml";
+/// The most of a manifest read: far more than one holds.
+const MANIFEST_MAX: u64 = 64 * 1024;
 
 /// A plugin of a repository, not installed, that the update offers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,15 +78,16 @@ pub fn beside(origins: &[Origin], installed: &[String], declined: &[String]) -> 
             .flatten()
             .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
             .filter_map(|e| e.file_name().into_string().ok())
-            .filter(|name| !name.starts_with('.') && !name.chars().any(char::is_control))
+            .filter(|name| !name.starts_with('.') && !name.chars().any(hidden))
             .collect();
         folders.sort();
         for folder in folders {
             let manifest = origin.clone.join(&parent).join(&folder).join(MANIFEST);
-            // Neither an id nor a folder holding a control character, which
-            // would act on the terminal where they are printed.
-            let Some(manifest) = read_manifest(&manifest)
-                .filter(|m| !m.id.is_empty() && !m.id.chars().any(char::is_control))
+            // Neither an id nor a folder holding a character that would act
+            // on the terminal where they are printed, or would make them look
+            // like another (see `hidden`).
+            let Some(manifest) =
+                read_manifest(&manifest).filter(|m| !m.id.is_empty() && !m.id.chars().any(hidden))
             else {
                 continue;
             };
@@ -97,7 +101,7 @@ pub fn beside(origins: &[Origin], installed: &[String], declined: &[String]) -> 
             }
             found.push(NewPlugin {
                 name: (manifest.name.as_deref())
-                    .map(|name| name.chars().filter(|c| !c.is_control()).collect::<String>())
+                    .map(|name| name.chars().filter(|&c| !hidden(c)).collect::<String>())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| manifest.id.clone()),
                 id: manifest.id,
@@ -126,8 +130,32 @@ fn parent_of(subdir: &str) -> Option<(PathBuf, String)> {
     Some((parent.iter().collect(), prefix))
 }
 
+/// The manifest at `path`, only from a file of the clone, not a link (to a
+/// device, it could be read without end); one of more than `MANIFEST_MAX`
+/// bytes is left out.
 fn read_manifest(path: &Path) -> Option<Manifest> {
-    toml::from_str(&std::fs::read_to_string(path).ok()?).ok()
+    if !std::fs::symlink_metadata(path).ok()?.is_file() {
+        return None;
+    }
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MANIFEST_MAX + 1)
+        .read_to_string(&mut text)
+        .ok()?;
+    if text.len() as u64 > MANIFEST_MAX {
+        return None;
+    }
+    toml::from_str(&text).ok()
+}
+
+/// Whether `c`, in a plugin's id, name or folder, acts on the terminal
+/// where it is printed (a control character) or changes how the text looks
+/// without showing as itself (a zero-width or bidirectional character, see
+/// `links::is_invisible`): a repository could make a plugin look like
+/// another.
+fn hidden(c: char) -> bool {
+    c.is_control() || herdr_api::links::is_invisible(c)
 }
 
 /// Whether a manifest's `platforms` holds this system.
@@ -202,8 +230,15 @@ mod tests {
         plugin(&dir, "sidebar", "id = \"o.sidebar\"\n");
         plugin(&dir, "broken", "id = \n");
         plugin(&dir, "escape", "id = \"o.\\u001b[2J\"\n");
-        plugin(&dir, "zname", "id = \"o.z\"\nname = \"Z\\u001b[2J\"\n");
+        plugin(
+            &dir,
+            "zname",
+            "id = \"o.z\"\nname = \"Z\\u001b[2J\\u200B\"\n",
+        );
         plugin(&dir, ".github", "id = \"o.hidden\"\n");
+        plugin(&dir, "bidi", "id = \"o.\\u202Eunem\"\n");
+        let padding = "#\n".repeat(MANIFEST_MAX as usize);
+        plugin(&dir, "huge", &format!("id = \"o.huge\"\n{padding}"));
         std::fs::create_dir_all(dir.join("docs")).unwrap();
         let origin = |subdir| Origin {
             owner: "o",

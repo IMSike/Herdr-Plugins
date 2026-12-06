@@ -232,7 +232,7 @@ fn is_noncharacter(c: char) -> bool {
 
 /// A character that changes how a name looks without showing as itself: one
 /// of `INVISIBLE`.
-fn is_invisible(c: char) -> bool {
+pub fn is_invisible(c: char) -> bool {
     INVISIBLE
         .iter()
         .any(|&(first, last)| (first..=last).contains(&c))
