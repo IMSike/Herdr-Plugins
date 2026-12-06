@@ -29,7 +29,7 @@ The plugin never opens anything by itself: only your click runs it, once.
 
 ## Settings
 
-`links.toml`, in the plugin's config folder (`herdr plugin config-dir imsike.links`), read at each click. The [menu](menu.md)'s Settings screen sets them, in its **Liens** and **Danger** sections. A missing file or setting keeps its default. A wrong type in `open_types` is left out and logged, the others kept. A file that cannot be used at all (a syntax error, an unknown setting, a wrong value of another setting) is set aside: each click says so in a Herdr notification and only selects files, so it never opens more than you chose. So is a file the plugin cannot find, when Herdr gives it no config folder (`HERDR_PLUGIN_CONFIG_DIR` missing): you may have written one. The template, every setting commented out at its default: [`links/templates/links.toml`](../../../links/templates/links.toml).
+`links.toml`, in the plugin's config folder (`herdr plugin config-dir imsike.links`), read at each click. The [menu](menu.md)'s Settings screen sets them, in its **Liens** tab (**Liens** and **Danger** sections). A missing file or setting keeps its default. A wrong type in `open_types` is left out and logged, the others kept. A file that cannot be used at all (a syntax error, an unknown setting, a wrong value of another setting) is set aside: each click says so in a Herdr notification and only selects files, so it never opens more than you chose. So is a file the plugin cannot find, when Herdr gives it no config folder (`HERDR_PLUGIN_CONFIG_DIR` missing): you may have written one. The template, every setting commented out at its default: [`links/templates/links.toml`](../../../links/templates/links.toml).
 
 | Setting | Default | What it does |
 |---|---|---|
