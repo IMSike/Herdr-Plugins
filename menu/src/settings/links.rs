@@ -2,7 +2,7 @@
 //! `links.toml` as soon as they change.
 
 use super::{State, cycled, files, store, written};
-use herdr_api::links::{self, FileAction};
+use herdr_api::links::{self, FileAction, FolderAction};
 use toml_edit::{Array, Value};
 
 /// Why nothing is written to a `links.toml` the links plugin sets aside.
@@ -18,6 +18,14 @@ pub(super) fn file_label(action: FileAction) -> &'static str {
         FileAction::Preview => "aperçu",
         FileAction::Select => "sélection",
         FileAction::Application => "application",
+    }
+}
+
+/// How « Ctrl+clic sur un dossier » names `action`.
+pub(super) fn folder_label(action: FolderAction) -> &'static str {
+    match action {
+        FolderAction::Explorer => "arbre",
+        FolderAction::Select => "sélection",
     }
 }
 
@@ -114,12 +122,19 @@ impl State {
         self.set_in_links(|l| vec![(key, (!field(l)).into())])
     }
 
-    /// Sets `file` to the value after the one the file holds now
-    /// (`forward`), or the one before, round the values.
-    pub(super) fn step_link_file(&mut self, forward: bool) -> Option<Result<String, String>> {
+    /// Sets the choice `key` to the value after the one the file holds now
+    /// (`field`, among `all`), when `forward`, or the one before, round the
+    /// values.
+    pub(super) fn step_link<T: PartialEq + Copy + serde::Serialize>(
+        &mut self,
+        key: &'static str,
+        all: &[T],
+        field: fn(&links::Settings) -> T,
+        forward: bool,
+    ) -> Option<Result<String, String>> {
         self.set_in_links(|l| {
-            let file = cycled(&FileAction::ALL, l.file, forward);
-            vec![("file", herdr_api::name_of(&file).into())]
+            let value = cycled(all, field(l), forward);
+            vec![(key, herdr_api::name_of(&value).into())]
         })
     }
 
@@ -460,8 +475,9 @@ mod tests {
     #[test]
     fn a_setting_is_not_written_to_a_file_broken_since_the_screen_opened() {
         type Change = fn(&mut State) -> Option<Result<String, String>>;
-        let changes: [(&str, Change); 5] = [
+        let changes: [(&str, Change); 6] = [
             ("file", |s| s.step(Item::LinkFile, true)),
+            ("folder", |s| s.step(Item::LinkFolder, true)),
             ("run_programs", |s| s.set_run_programs(true)),
             ("confirm_programs", |s| s.step(Item::ConfirmPrograms, true)),
             ("reset", |s| s.reset_types()),
@@ -517,6 +533,14 @@ mod tests {
         std::fs::write(&path, "file = \"select\"\n").unwrap();
         assert!(state.step(Item::LinkFile, false).unwrap().is_ok());
         assert_eq!(read().file, FileAction::Preview);
+        // The folder too, the file's setting left as it was by hand.
+        assert_eq!(read().folder, FolderAction::Explorer);
+        std::fs::write(&path, "file = \"select\"\n").unwrap();
+        assert!(state.step(Item::LinkFolder, true).unwrap().is_ok());
+        assert_eq!(read().folder, FolderAction::Select);
+        assert_eq!(read().file, FileAction::Select);
+        assert!(state.step(Item::LinkFolder, false).unwrap().is_ok());
+        assert_eq!(read().folder, FolderAction::Explorer);
         // The screen shows `confirm_programs` on; turned off by hand.
         std::fs::write(&path, "confirm_programs = false\n").unwrap();
         assert!(state.step(Item::ConfirmPrograms, true).unwrap().is_ok());

@@ -17,7 +17,7 @@ use crossterm::event::{self, Event, KeyCode, KeyEventKind, MouseButton, MouseEve
 use crossterm::terminal;
 use files::Files;
 use herdr_api::NumberFormat;
-use herdr_api::links::FileAction;
+use herdr_api::links::{FileAction, FolderAction};
 use herdr_api::sidebar::{self, Jobs, Levels, Settings, Thresholds, check_thresholds};
 use std::io;
 use toml_edit::Value;
@@ -196,6 +196,7 @@ enum Item {
     Colors,
     Levels(Levels),
     LinkFile,
+    LinkFolder,
     OpenTypes,
     RunPrograms,
     ConfirmPrograms,
@@ -229,6 +230,7 @@ impl Item {
             Self::Levels(Levels::MachineCpu) => "Seuils CPU (machine)",
             Self::Levels(Levels::MachineMemory) => "Seuils mémoire (machine)",
             Self::LinkFile => "Ctrl+clic sur un fichier",
+            Self::LinkFolder => "Ctrl+clic sur un dossier",
             Self::OpenTypes => "Types ouverts",
             Self::RunPrograms => "Lancer les programmes",
             Self::ConfirmPrograms => "Confirmer avant d'ouvrir",
@@ -446,6 +448,7 @@ impl State {
                 rows.extend([
                     Row::Header(Section::Links),
                     Row::Item(Item::LinkFile),
+                    Row::Item(Item::LinkFolder),
                     Row::Item(Item::OpenTypes),
                     Row::Blank,
                     Row::Header(Section::Danger),
@@ -603,6 +606,13 @@ impl State {
                     .to_vec(),
                 current: (self.links.as_ref()).map_or(0, |l| index_in(&FileAction::ALL, l.file)),
             },
+            Item::LinkFolder => Shown::Choice {
+                options: FolderAction::ALL
+                    .map(|a| links::folder_label(a).into())
+                    .to_vec(),
+                current: (self.links.as_ref())
+                    .map_or(0, |l| index_in(&FolderAction::ALL, l.folder)),
+            },
             Item::OpenTypes => Shown::List(
                 self.links
                     .as_ref()
@@ -721,6 +731,11 @@ impl State {
             Item::LinkFile => (
                 "Ce que fait un Ctrl+clic sur un fichier affiché par dx : l'aperçu de herdr-explorer (sans lui, l'application), sa sélection dans l'Explorateur de fichiers, ou son ouverture avec son application.",
                 "file",
+                link.into(),
+            ),
+            Item::LinkFolder => (
+                "Ce que fait un Ctrl+clic sur un dossier affiché par dx : le montrer dans l'arbre de herdr-explorer, dans l'onglet du pane cliqué (sans lui, sa sélection), ou sa sélection dans l'Explorateur de fichiers.",
+                "folder",
                 link.into(),
             ),
             Item::OpenTypes => (
@@ -949,7 +964,7 @@ impl State {
         // From the value the file holds now, which the screen may not show.
         if matches!(
             item,
-            Item::LinkFile | Item::RunPrograms | Item::ConfirmPrograms
+            Item::LinkFile | Item::LinkFolder | Item::RunPrograms | Item::ConfirmPrograms
         ) && let Some(Err(e)) = self.check_links_file()
         {
             return self.report(Err(e));
@@ -1019,7 +1034,10 @@ impl State {
             Item::Colors => self.toggle_sidebar("colors", |s| &mut s.colors)?,
             // Typed, see `change`.
             Item::Shells | Item::Levels(_) | Item::OpenTypes => return None,
-            Item::LinkFile => self.step_link_file(forward)?,
+            Item::LinkFile => self.step_link("file", &FileAction::ALL, |l| l.file, forward)?,
+            Item::LinkFolder => {
+                self.step_link("folder", &FolderAction::ALL, |l| l.folder, forward)?
+            }
             // As the file holds it now, which the screen may not show yet:
             // letting programs run waits for Enter, stopping them does not.
             Item::RunPrograms => match self.check_links_file()? {
