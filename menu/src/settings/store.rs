@@ -74,7 +74,8 @@ fn parse(text: &str) -> Result<DocumentMut, String> {
 
 /// `text` with `key` set: in place when the file sets it, on its
 /// commented-out line (`# key = …`, before any table, commented out or
-/// not) when it has one, else added to the top level.
+/// not) when it has one and the file still reads with it set there, else
+/// added to the top level.
 fn with_value(text: &str, key: &str, value: Value) -> Result<String, String> {
     let mut doc = parse(text)?;
     if let Some(item) = doc.get_mut(key) {
@@ -99,7 +100,13 @@ fn with_value(text: &str, key: &str, value: Value) -> Result<String, String> {
         let set_line = format!("{key} = {}", value.to_string().trim());
         let mut lines: Vec<String> = lines.iter().map(|l| l.to_string()).collect();
         lines[at] = set_line;
-        return Ok(lines.join("\n"));
+        let uncommented = lines.join("\n");
+        // The line may sit inside a value written on several lines (a list
+        // holding it as a comment): kept only if the file still reads, with
+        // the key set at its top level.
+        if parse(&uncommented).is_ok_and(|set| set.get(key).is_some_and(Item::is_value)) {
+            return Ok(uncommented);
+        }
     }
     doc.insert(key, Item::Value(value));
     Ok(doc.to_string())
@@ -331,6 +338,10 @@ mod tests {
         let added = with_value(text, "key", "x".into()).unwrap();
         assert!(added.starts_with("key = \"x\"\n"), "{added:?}");
         assert!(added.contains("# key = \"l\""));
+        // Commented out inside a list, the line is left alone.
+        let inside = "shells = [\n  \"bash\",\n# ttl_seconds = 5\n]\n";
+        let set = with_value(inside, "ttl_seconds", 30.into()).unwrap();
+        assert_eq!(set, format!("{inside}ttl_seconds = 30\n"));
     }
 
     #[test]
