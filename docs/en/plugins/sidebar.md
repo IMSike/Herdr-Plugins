@@ -35,7 +35,7 @@ sidebar_width = 34
 sidebar_max_width = 40
 # Runs the plugin every 5 seconds: keep it even with nothing shown. It shows its totals at the
 # right of the tab bar only with tab_bar = true (sidebar.toml); then the time (Herdr's own entry).
-# Windows (the state folder is under %LOCALAPPDATA%):
+# Windows: the copy in the plugin's state folder, whose path `install` prints (see below); here, the usual one:
 tab_bar_right = [
   { type = "command", command = '"%LOCALAPPDATA%\herdr\plugins\imsike.sidebar\herdr-sidebar.exe" tick', interval_seconds = 5, timeout_seconds = 5 },
   { type = "datetime", format = "%H:%M" },
@@ -64,7 +64,7 @@ active_row_bg = "#4a4426"
 
 The colors suit the gruvbox theme.
 
-On Linux, point the command at the copy in the plugin's state folder (`herdr-sidebar tick`, without `.exe`): `install` prints its path, which `herdr plugin log list --plugin imsike.sidebar` shows.
+On Linux too, point the command at the copy in the plugin's state folder (`herdr-sidebar tick`, without `.exe`): `install` prints its path, which `herdr plugin log list --plugin imsike.sidebar` shows.
 
 ## What it shows
 
@@ -139,7 +139,7 @@ A process whose parent ends is attached to no other on Windows: walking the shel
 It is off by default (`"off"`), and the setting is in the [menu](menu.md)'s Danger section: joining a job cannot be undone for a pane's shell, and the two levels do not count the same.
 
 - **`"safe"`** hinders no program, but does not count what a program starts outside its job, which then leaves the pane's: Claude Code's commands are such processes, as are those of a Git Bash started in the pane (measured), and stay counted through the tree only, as without jobs. What the shell starts itself, the background tasks that did not leave their job and the CPU of short processes are counted.
-- **`"full"`** counts those commands too. In return, a command that an agent starts outside its job cannot, until it ends, start a process outside its own, nor can what it starts (see the two jobs below). A program it starts that requires this fails to start one, with a bare "Access is denied" that does not point at the cause. It is a rare case, which normal use should not meet: Claude Code, Claude Code started by Claude Code, and Playwright's Chromium, started by a Node in that state, work (measured).
+- **`"full"`** counts those commands too. In return, a command that an agent starts outside its job cannot, until it ends, start a process outside its own, nor can what it starts (see the two jobs below). A program it starts that requires this fails to start one, with a bare "Access is denied" that does not point at the cause. No program measured needs it: Claude Code, Claude Code started by Claude Code, and Playwright's Chromium, started by a Node in that state, work.
 
 The setting is applied at the next run of the tab bar (about 5 seconds), to the panes that already have their jobs too: going back from `"full"` to `"safe"` or `"off"` lifts the constraint for running commands.
 

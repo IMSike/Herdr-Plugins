@@ -47,8 +47,8 @@
 # "safe" : aucun programme n'est gêné, mais ce qu'un programme lance hors de son job n'est
 # pas compté, dont les commandes de Claude Code.
 # "full" : ces commandes sont comptées aussi. Attention : sous l'une d'elles, un programme
-# qui exige de quitter son job pour lancer un processus échoue (« Accès refusé »). Cas rare,
-# qui ne devrait pas se présenter en usage normal ; revenir à "safe" ou "off" le lève.
+# qui exige de quitter son job pour lancer un processus échoue (« Accès refusé »). Aucun programme
+# mesuré ne l'exige (Claude Code et Playwright fonctionnent) ; revenir à "safe" ou "off" le lève.
 # Sans effet sur les processus déjà lancés quand le réglage est activé (l'agent d'un pane
 # déjà ouvert, par exemple), ni sur les panes dont le shell est Git Bash (MSYS2).
 # jobs = "off"

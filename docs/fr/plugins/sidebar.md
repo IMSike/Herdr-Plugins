@@ -35,7 +35,7 @@ sidebar_width = 34
 sidebar_max_width = 40
 # Lance le plugin toutes les 5 secondes : à garder même sans rien afficher. Ses totaux ne s'affichent
 # à droite de la barre d'onglets qu'avec tab_bar = true (sidebar.toml) ; puis l'heure (entrée propre à Herdr).
-# Windows (le dossier d'état est sous %LOCALAPPDATA%) :
+# Windows : la copie du dossier d'état du plugin, dont `install` affiche le chemin (voir plus bas) ; ici, l'habituel :
 tab_bar_right = [
   { type = "command", command = '"%LOCALAPPDATA%\herdr\plugins\imsike.sidebar\herdr-sidebar.exe" tick', interval_seconds = 5, timeout_seconds = 5 },
   { type = "datetime", format = "%H:%M" },
@@ -64,7 +64,7 @@ active_row_bg = "#4a4426"
 
 Les couleurs vont avec le thème gruvbox.
 
-Sous Linux, faites pointer la commande vers la copie du dossier d'état du plugin (`herdr-sidebar tick`, sans `.exe`) : `install` affiche son chemin, que montre `herdr plugin log list --plugin imsike.sidebar`.
+Sous Linux aussi, faites pointer la commande vers la copie du dossier d'état du plugin (`herdr-sidebar tick`, sans `.exe`) : `install` affiche son chemin, que montre `herdr plugin log list --plugin imsike.sidebar`.
 
 ## Ce qui est affiché
 
@@ -139,7 +139,7 @@ Sous Windows, un processus dont le parent se termine n'est rattaché à aucun au
 C'est désactivé par défaut (`"off"`), et le réglage est dans la section Danger du [menu](menu.md) : entrer dans un job est définitif pour le shell d'un pane, et les deux niveaux ne comptent pas la même chose.
 
 - **`"safe"`** ne gêne aucun programme, mais ne compte pas ce qu'un programme lance hors de son job, qui quitte alors ceux du pane : les commandes de Claude Code sont dans ce cas, comme celles d'un Git Bash lancé dans le pane (mesuré), et restent comptées par l'arbre seulement, comme sans jobs. Ce que le shell lance lui-même, les tâches de fond qui n'ont pas quitté leur job et le CPU des processus brefs sont comptés.
-- **`"full"`** compte aussi ces commandes. En contrepartie, une commande qu'un agent lance hors de son job ne peut pas, jusqu'à sa fin, lancer de processus hors du sien, ni ce qu'elle lance (voir les deux jobs plus bas). Un programme qu'elle lance et qui l'exige échoue, avec un simple « Accès refusé » qui n'indique pas la cause. C'est un cas rare, que l'usage normal ne devrait pas rencontrer : Claude Code, Claude Code lancé par Claude Code et le Chromium de Playwright, lancé par un Node dans cet état, fonctionnent (mesuré).
+- **`"full"`** compte aussi ces commandes. En contrepartie, une commande qu'un agent lance hors de son job ne peut pas, jusqu'à sa fin, lancer de processus hors du sien, ni ce qu'elle lance (voir les deux jobs plus bas). Un programme qu'elle lance et qui l'exige échoue, avec un simple « Accès refusé » qui n'indique pas la cause. Aucun programme mesuré ne l'exige : Claude Code, Claude Code lancé par Claude Code et le Chromium de Playwright, lancé par un Node dans cet état, fonctionnent.
 
 Le réglage s'applique au passage suivant de la barre d'onglets (environ 5 secondes), aux panes qui ont déjà leurs jobs aussi : revenir de `"full"` à `"safe"` ou à `"off"` lève la contrainte pour les commandes en cours.
 
