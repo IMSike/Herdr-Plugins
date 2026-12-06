@@ -653,4 +653,24 @@ mod tests {
         state.save_typed(Item::Shells, "xonsh");
         assert_eq!(shells(&state), ["bash", "elvish", "xonsh"]);
     }
+
+    /// A number format, written to both files, leaves the sidebar's
+    /// settings as its file holds them: the next list change goes through.
+    #[test]
+    fn a_number_format_keeps_the_sidebar_s_settings_as_its_file() {
+        let dir = herdr_api::TempDir::new("menu-edit-numbers").unwrap();
+        let mut state = state_in(&dir);
+        state.change(Item::PercentSpace, true, true);
+        state.part = usize::MAX;
+        state.save_typed(Item::Shells, "xonsh");
+        assert!(!state.status.as_ref().unwrap().1, "{:?}", state.status);
+        assert!(
+            state
+                .sidebar
+                .as_ref()
+                .unwrap()
+                .shells
+                .contains(&"xonsh".to_string())
+        );
+    }
 }

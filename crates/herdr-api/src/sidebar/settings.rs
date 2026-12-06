@@ -106,6 +106,15 @@ impl Settings {
         }
     }
 
+    /// Sets the number format settings to `numbers`.
+    pub fn set_numbers(&mut self, numbers: NumberFormat) {
+        self.decimal_comma = numbers.decimal_comma;
+        self.percent_space = numbers.percent_space;
+        self.cpu_decimal = numbers.cpu_decimal;
+        self.memory_unit = numbers.memory_unit;
+        self.memory_space = numbers.memory_space;
+    }
+
     pub fn thresholds(&self) -> TotalsThresholds {
         TotalsThresholds {
             cpu: *Levels::Cpu.of(self),

@@ -801,12 +801,13 @@ impl State {
     }
 
     /// Writes a number format setting to both files; the screen shows it
-    /// once `menu.toml` has it, even when `sidebar.toml` cannot be written.
+    /// once `menu.toml` has it, even when `sidebar.toml` cannot be written,
+    /// and keeps the sidebar's settings as its file now holds them.
     fn set_number(
         &mut self,
         key: &str,
         value: Value,
-        apply: impl FnOnce(&mut NumberFormat),
+        apply: impl Fn(&mut NumberFormat),
     ) -> Result<String, String> {
         let menu_ignored = self.set_menu(key, value.clone())?;
         apply(&mut self.menu.numbers);
@@ -817,6 +818,11 @@ impl State {
                 sidebar::SETTINGS_FILE
             )
         })?;
+        if let Some(s) = &mut self.sidebar {
+            let mut numbers = s.numbers();
+            apply(&mut numbers);
+            s.set_numbers(numbers);
+        }
         let files: Vec<&str> = std::iter::once(config::FILE_NAME)
             .chain(self.sidebar.as_ref().map(|_| sidebar::SETTINGS_FILE))
             .collect();
