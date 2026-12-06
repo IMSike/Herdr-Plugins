@@ -32,7 +32,7 @@ Updates are never automatic: `herdr plugin update` fetches the latest commit of 
 |---|---|
 | [Plugins](docs/en/README.md) | What each plugin shows or does, implications, how to turn it off |
 | [Adding a plugin](docs/en/adding-plugins.md) | Layout, crate, manifest, trying it, docs |
-| [Architecture decisions](docs/en/adr/) | Why Rust and one Cargo workspace, versions and updates, the menu above the file explorer, plugin settings, updating Herdr from the menu, threshold colors, state per session, prebuilt binaries, new versions shown, recovering a session, an action per tool, opening dx's path links |
+| [Architecture decisions](docs/en/adr/) | Why Rust and one Cargo workspace, versions and updates, the menu above the file explorer, plugin settings, updating Herdr from the menu, threshold colors, state per session, prebuilt binaries, new versions shown, recovering a session, an action per tool, opening dx's path links, new plugins of a repository, Windows job objects per pane |
 
 ## Contributing
 

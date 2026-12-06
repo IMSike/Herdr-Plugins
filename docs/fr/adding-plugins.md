@@ -66,7 +66,7 @@ La liaison ne lance aucune étape de build : recompilez après chaque modificati
 
 ## Tests et documentation
 
-1. `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings` et `cargo test --locked` passent à la racine.
+1. `cargo fmt --all --check`, `cargo clippy --locked --all-targets -- -D warnings`, `cargo test --locked` et `sh scripts/plugins-for.test.sh` passent à la racine.
 2. Écrivez `docs/en/plugins/<nom>.md` et `docs/fr/plugins/<nom>.md` : chaque fonctionnalité, ce qu'elle affiche ou fait, ses implications, comment la désactiver.
 3. Ajoutez le plugin aux tableaux de `README.md`, `README.fr.md` et `docs/{en,fr}/README.md`.
 4. Un choix important fait l'objet d'un ADR dans `docs/{en,fr}/adr/`.

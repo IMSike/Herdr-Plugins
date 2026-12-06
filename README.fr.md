@@ -32,7 +32,7 @@ Les mises à jour ne sont jamais automatiques : `herdr plugin update` récupère
 |---|---|
 | [Plugins](docs/fr/README.md) | Ce que chaque plugin affiche ou fait, implications, comment le désactiver |
 | [Ajouter un plugin](docs/fr/adding-plugins.md) | Organisation, crate, manifeste, essai, documentation |
-| [Décisions d'architecture](docs/fr/adr/) | Pourquoi Rust et un workspace Cargo, versions et mises à jour, le menu au-dessus de l'explorateur de fichiers, réglages des plugins, mise à jour de Herdr depuis le menu, couleurs par seuil, état par session, binaires précompilés, nouvelles versions signalées, récupérer une session, une action par outil, ouvrir les liens de chemins de dx |
+| [Décisions d'architecture](docs/fr/adr/) | Pourquoi Rust et un workspace Cargo, versions et mises à jour, le menu au-dessus de l'explorateur de fichiers, réglages des plugins, mise à jour de Herdr depuis le menu, couleurs par seuil, état par session, binaires précompilés, nouvelles versions signalées, récupérer une session, une action par outil, ouvrir les liens de chemins de dx, nouveaux plugins d'un dépôt, job objects Windows par pane |
 
 ## Contribuer
 
