@@ -35,7 +35,7 @@ const SAMPLE_SIZE: u64 = 2_576_980_378;
 const SAMPLE_SMALL_SIZE: u64 = 853 * 1024 * 1024;
 /// The CPU share they are shown with.
 const SAMPLE_CPU: f64 = 4.2;
-/// The units of a size, in the order `MemoryUnit::next` goes through them.
+/// The units of a size, in the order the screen shows them.
 const MEMORY_UNITS: [herdr_api::MemoryUnit; 3] = [
     herdr_api::MemoryUnit::M,
     herdr_api::MemoryUnit::Mo,
@@ -150,10 +150,17 @@ fn yes_no(value: bool) -> Shown {
     }
 }
 
-/// The place of a value of `jobs` among those the screen shows
-/// (`Jobs::ALL`).
-fn jobs_index(jobs: Jobs) -> usize {
-    Jobs::ALL.iter().position(|&j| j == jobs).unwrap_or(0)
+/// Where `value` is among `all`, the values of a choice in the order the
+/// screen shows them; the first for a value not there.
+fn index_in<T: PartialEq>(all: &[T], value: T) -> usize {
+    all.iter().position(|v| *v == value).unwrap_or(0)
+}
+
+/// The value after `value` among `all` (`forward`), or the one before,
+/// round the values.
+fn cycled<T: Copy + PartialEq>(all: &[T], value: T, forward: bool) -> T {
+    let count = all.len();
+    all[(index_in(all, value) + if forward { 1 } else { count - 1 }) % count]
 }
 
 /// What the screen calls a value of `jobs`.
@@ -391,17 +398,7 @@ impl State {
 
     /// Shows the next tab (`forward`) or the one before, round the tabs.
     fn next_tab(&mut self, forward: bool) -> bool {
-        let tabs = self.tabs();
-        let at = tabs
-            .iter()
-            .position(|&t| t == self.current_tab())
-            .unwrap_or(0);
-        let next = if forward {
-            (at + 1) % tabs.len()
-        } else {
-            (at + tabs.len() - 1) % tabs.len()
-        };
-        self.show_tab(tabs[next])
+        self.show_tab(cycled(&self.tabs(), self.current_tab(), forward))
     }
 
     /// The rows of the tab on screen.
@@ -574,10 +571,7 @@ impl State {
             Item::MemoryUnit => sizes(
                 |n, i| n.memory_unit = MEMORY_UNITS[i],
                 MEMORY_UNITS.len(),
-                MEMORY_UNITS
-                    .iter()
-                    .position(|&u| u == numbers.memory_unit)
-                    .unwrap_or(0),
+                index_in(&MEMORY_UNITS, numbers.memory_unit),
             ),
             Item::MemorySpace => sizes(
                 |n, i| n.memory_space = i == 1,
@@ -593,7 +587,7 @@ impl State {
             Item::Shells => Shown::List(sidebar.map_or_else(Vec::new, |s| s.shells.clone())),
             Item::Jobs => Shown::Choice {
                 options: Jobs::ALL.map(|j| jobs_label(j).into()).to_vec(),
-                current: sidebar.map_or(0, |s| jobs_index(s.jobs)),
+                current: sidebar.map_or(0, |s| index_in(&Jobs::ALL, s.jobs)),
             },
             Item::TabBar => yes_no(sidebar.is_some_and(|s| s.tab_bar)),
             Item::Colors => yes_no(sidebar.is_some_and(|s| s.colors)),
@@ -607,7 +601,7 @@ impl State {
                 options: FileAction::ALL
                     .map(|a| links::file_label(a).into())
                     .to_vec(),
-                current: self.links.as_ref().map_or(0, |l| links::file_index(l.file)),
+                current: (self.links.as_ref()).map_or(0, |l| index_in(&FileAction::ALL, l.file)),
             },
             Item::OpenTypes => Shown::List(
                 self.links
@@ -974,11 +968,7 @@ impl State {
             Item::CpuDecimal => self.toggle_number("cpu_decimal", |n| &mut n.cpu_decimal),
             Item::MemorySpace => self.toggle_number("memory_space", |n| &mut n.memory_space),
             Item::MemoryUnit => {
-                let mut value = self.menu.numbers.memory_unit.next();
-                if !forward {
-                    // Back: two steps forward among three.
-                    value = value.next();
-                }
+                let value = cycled(&MEMORY_UNITS, self.menu.numbers.memory_unit, forward);
                 self.set_number("memory_unit", herdr_api::name_of(&value).into(), |n| {
                     n.memory_unit = value
                 })
@@ -1014,10 +1004,7 @@ impl State {
                 })?
             }
             Item::Jobs => {
-                let count = Jobs::ALL.len();
-                let next =
-                    jobs_index(self.sidebar.as_ref()?.jobs) + if forward { 1 } else { count - 1 };
-                let value = Jobs::ALL[next % count];
+                let value = cycled(&Jobs::ALL, self.sidebar.as_ref()?.jobs, forward);
                 self.set_in_sidebar("jobs", herdr_api::name_of(&value).into(), |s| {
                     s.jobs = value
                 })?
@@ -1717,5 +1704,15 @@ mod tests {
         assert_ne!(state.menu.totals, before);
         state.undo();
         assert_eq!(state.menu.totals, before);
+    }
+
+    #[test]
+    fn a_choice_goes_round_its_values_both_ways() {
+        let all = [1, 2, 3];
+        assert_eq!(cycled(&all, 3, true), 1);
+        assert_eq!(cycled(&all, 1, false), 3);
+        assert_eq!(cycled(&all, 2, false), 1);
+        // A value not there counts as the first.
+        assert_eq!(index_in(&all, 9), 0);
     }
 }

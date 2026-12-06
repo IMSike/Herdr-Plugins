@@ -31,15 +31,6 @@ pub enum MemoryUnit {
 }
 
 impl MemoryUnit {
-    /// The next one, for a settings screen.
-    pub fn next(self) -> Self {
-        match self {
-            Self::M => Self::Mo,
-            Self::Mo => Self::MB,
-            Self::MB => Self::M,
-        }
-    }
-
     /// `prefix` (`K`, `M`, `G`) with its unit.
     fn suffix(self, prefix: char) -> String {
         match self {

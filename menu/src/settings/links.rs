@@ -1,7 +1,7 @@
 //! The links plugin's part of the settings screen: its settings, written to
 //! `links.toml` as soon as they change.
 
-use super::{State, files, store, written};
+use super::{State, cycled, files, store, written};
 use herdr_api::links::{self, FileAction};
 use toml_edit::{Array, Value};
 
@@ -11,15 +11,6 @@ const SET_ASIDE: &str =
 /// Why the open types are not emptied but on purpose.
 const EMPTY_ON_PURPOSE: &str =
     "liste vide refusée : retirez le dernier type, puis confirmez avec Entrée";
-
-/// Where `action` is among the values of « Ctrl+clic sur un fichier », as the
-/// screen shows them (`FileAction::ALL`).
-pub(super) fn file_index(action: FileAction) -> usize {
-    FileAction::ALL
-        .iter()
-        .position(|&a| a == action)
-        .unwrap_or(0)
-}
 
 /// How « Ctrl+clic sur un fichier » names `action`.
 pub(super) fn file_label(action: FileAction) -> &'static str {
@@ -127,10 +118,7 @@ impl State {
     /// (`forward`), or the one before, round the values.
     pub(super) fn step_link_file(&mut self, forward: bool) -> Option<Result<String, String>> {
         self.set_in_links(|l| {
-            let at = file_index(l.file);
-            let count = FileAction::ALL.len();
-            let next = if forward { at + 1 } else { at + count - 1 };
-            let file = FileAction::ALL[next % count];
+            let file = cycled(&FileAction::ALL, l.file, forward);
             vec![("file", herdr_api::name_of(&file).into())]
         })
     }
