@@ -4,7 +4,7 @@
 
 use super::{Confirm, Files, Item, Shown, State, TTL_MAX, config, levels_unit, store};
 use herdr_api::links;
-use herdr_api::sidebar::Settings;
+use herdr_api::sidebar::{SETTINGS_FILE as SIDEBAR_FILE, Settings};
 use std::collections::HashSet;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -91,6 +91,9 @@ impl State {
 
     /// Saves what was typed for `item`'s chosen part.
     pub(super) fn save_typed(&mut self, item: Item, text: &str) {
+        if let Err(e) = self.check_sidebar_file(item) {
+            return self.report(Err(e));
+        }
         let part = self.part_of(item);
         let result = match (item, self.shown(item)) {
             (Item::Shells, Shown::List(mut list)) => {
@@ -165,10 +168,33 @@ impl State {
         .unwrap_or_else(|| Ok(String::new()))
     }
 
+    /// Reads `sidebar.toml` again before a list or thresholds of it are
+    /// changed from what the screen shows: refused while the sidebar ignores
+    /// the file, the screen then showing defaults that would replace what
+    /// the file holds, and when the file changed since, the screen then
+    /// showing it as it is now.
+    fn check_sidebar_file(&mut self, item: Item) -> Result<(), String> {
+        let path = match (item, &self.files.sidebar) {
+            (Item::Shells | Item::Levels(_), Some(path)) => path,
+            _ => return Ok(()),
+        };
+        let now = Settings::read(path).map_err(|e| format!("{e} ; à corriger d'abord"))?;
+        if self.sidebar.as_ref() == Some(&now) {
+            return Ok(());
+        }
+        self.sidebar = Some(now);
+        Err(format!(
+            "{SIDEBAR_FILE} a changé depuis : affiché tel qu'il est, à refaire"
+        ))
+    }
+
     /// Removes the chosen element of the list `item` (Delete, its `✕`);
     /// the last open type only after Enter: emptying that list is done on
     /// purpose.
     pub(super) fn remove_part(&mut self, item: Item) {
+        if let Err(e) = self.check_sidebar_file(item) {
+            return self.report(Err(e));
+        }
         let part = self.part_of(item);
         let Shown::List(mut list) = self.shown(item) else {
             return;
@@ -599,5 +625,32 @@ mod tests {
         state.remove_part(Item::OpenTypes);
         assert!(state.confirm.is_none());
         assert_eq!(state.links.as_ref().unwrap().open_types, ["txt"]);
+    }
+
+    #[test]
+    fn a_sidebar_list_is_changed_only_from_the_file_as_it_is() {
+        let dir = herdr_api::TempDir::new("menu-edit-sidebar-file").unwrap();
+        let mut state = state_in(&dir);
+        let path = dir.join(SIDEBAR_FILE);
+        let shells = |s: &State| s.sidebar.as_ref().unwrap().shells.clone();
+        // Ignored by the sidebar: the shells it holds are not replaced by
+        // the defaults shown.
+        let ignored = "shells = [\"bash\", \"elvish\"]\nunknown = 1\n";
+        std::fs::write(&path, ignored).unwrap();
+        state.part = usize::MAX;
+        state.save_typed(Item::Shells, "xonsh");
+        assert!(state.status.as_ref().unwrap().1);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), ignored);
+        state.part = 0;
+        state.remove_part(Item::Shells);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), ignored);
+        // Changed by hand since: shown as it is, then changed from there.
+        std::fs::write(&path, "shells = [\"bash\", \"elvish\"]\n").unwrap();
+        state.part = usize::MAX;
+        state.save_typed(Item::Shells, "xonsh");
+        assert_eq!(shells(&state), ["bash", "elvish"]);
+        state.part = usize::MAX;
+        state.save_typed(Item::Shells, "xonsh");
+        assert_eq!(shells(&state), ["bash", "elvish", "xonsh"]);
     }
 }
