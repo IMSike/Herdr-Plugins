@@ -694,7 +694,7 @@ impl State {
                 side.into(),
             ),
             Item::Colors => (
-                "Colore les chiffres de la sidebar en vert, jaune, orange ou rouge selon les seuils ci-dessous ; sur non, les seuils sont sans effet.",
+                "Colore les totaux du pane Tools en vert, jaune, orange ou rouge selon les seuils ci-dessous ; ses barres suivent ces seuils, couleurs ou non.",
                 "colors",
                 side.into(),
             ),
